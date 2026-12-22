@@ -1,0 +1,23 @@
+[package]
+name = "jk-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "jk-web"
+path = "src/main.rs"
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+jk-client.workspace = true
+jk-ui.workspace = true
+gpui.workspace = true
+gpui-kit-assets.workspace = true
+gpui_platform.workspace = true
+wasm-bindgen.workspace = true
+web-sys = { workspace = true, features = ["console", "Location", "Window"] }
+js-sys.workspace = true
+
+[lints]
+workspace = true

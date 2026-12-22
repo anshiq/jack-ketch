@@ -1,0 +1,37 @@
+[package]
+name = "jk-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+getrandom.workspace = true
+hex.workspace = true
+jiff.workspace = true
+jk-config.workspace = true
+jk-credentials.workspace = true
+jk-events.workspace = true
+jk-project.workspace = true
+jk-proto.workspace = true
+jk-runtime.workspace = true
+jk-secrets.workspace = true
+jk-store.workspace = true
+jk-supervisor.workspace = true
+notify.workspace = true
+regex.workspace = true
+jk-ipc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync", "time", "macros", "rt", "process"] }
+toml.workspace = true
+toml_edit.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["sync", "time", "macros", "rt-multi-thread", "process"] }
+
+[lints]
+workspace = true

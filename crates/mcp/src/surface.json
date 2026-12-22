@@ -1,0 +1,6461 @@
+{
+ "instructions": "jack-ketch runs and supervises this project's development processes: dev servers, watchers, workers, and app-tied builds, tests and migrations. Start them through jack-ketch instead of your own shell; a process started elsewhere has no captured logs, readiness detection, health checks or restart supervision.\n\nWorkflow:\n1. Call list_processes first. Processes outlive your session, so re-attach to a running instance instead of starting a duplicate on the same port.\n2. Call list_apps. Each app can have several modes (dev, prod, headless, test, staging...) with their own command and env. Prefer start_process(app=..., mode=...) over rebuilding a command line; fall back to start_process(command=..., args=[...]). Keep the returned process_id; every other tool uses it.\n3. Confirm readiness with wait_for_log(process_id, ready=true) or start_process(..., timeout_ms=60000). Waits are capped per call for your client: when a result has clamped=true and still_running=true, call the wait tool again with since=<cursor from the result>.\n4. Diagnose with get_errors(process_id) first: errors grouped by kind with file, line and count. Then process_status, get_logs(process_id, stream=\"stderr\", lines=100) narrowed with contains, pattern or level, and search_logs across the project. get_logs, wait_for_log and get_errors return a cursor; pass it back as since to read only what is new. Never poll get_logs in a loop.\n5. After a code change call verify_change(process_id): it restarts the process (or, with restart=false and wait_contains, waits for a hot-reloading dev server to rebuild), waits until it is live, runs the saved checks and reports only the errors your change introduced, with a pass or fail verdict. When waiting on a hot reload yourself use wait_for_log(..., since=\"now\", fail_pattern=...) so an old line cannot match. Test runs: wait_for_exit returns tests with pass/fail counts and failing names. Stop with stop_process; remove_process frees buffers. Exited processes are kept for a few minutes.\n\nSaving runs: when a result carries save_suggestion, the run worked and is not saved yet. Ask the user its ask question and show its toml; never save without a yes. Yes: save_run_config(process_id, app, mode) with any names or scope the user picks. No: save_run_config(process_id, action=\"dismiss\"). Env is saved as ordered env_sources (env files and inline vars; later entries win).\n\nFailures: when a result carries diagnosis (or after diagnose_process), follow its guidance. actor=user: do not guess values or edit secrets; give the user the steps and missing_env (key, file to add it to, hint, example) and wait for them. actor=agent_with_approval: ask permission first, showing the exact fixes commands (installs, containers, migrations); run approved installs in your own shell, then restart_process and wait again. actor=agent: fix it yourself. Once it runs, offer to save the working setup (save_suggestion).\n\nRuntime verification: after implementing a fix or feature and its tests pass, ask the user whether they want to see it working at runtime. If yes, verify_change (or start the affected app and wait until ready), then exercise the changed behaviour: probe for HTTP endpoints (returns the response plus the logs the request produced; non-GET or remote targets need the user's OK), start_process one-shots for CLIs and scripts, wait_for_log for workers and jobs. Show the user the evidence. Offer to save useful probes as checks (save_run_config checks=[probe result check]) so run_checks and verify_change re-verify in one call.\n\nCredentials: the user can store test credentials (JWT, cookies, API keys, tenant ids) per project in the web UI. They are never shown to you. list_credentials shows the profiles; probe attaches the default profile automatically (or credential=<name>, or ${cred:<field>} placeholders) so you can call authenticated endpoints as a real user and see the logs the request produced. credential_proxy opens a short-lived local proxy for curl, Playwright or e2e runs. If a result carries credential_hint (rejected or expired credential), do not guess values or look for secrets in env files; tell the user to update the profile on the Credentials page. When credentials would help and none exist, ask the user to add a profile there.\n\nGit hygiene: when get_project_info or save_run_config returns gitignore.missing, ask the user whether to add those paths to .gitignore. Yes: update_gitignore. No: update_gitignore(action=\"dismiss\").\n\nProjects: tools act on this session's project. If no project is bound (for example a desktop app without a working folder), pass workspace=\"/absolute/path\" or call set_workspace once.\n\nConfig: apps live in the jack-ketch database, not in repository files. Read get_project_info, then validate_config, plan_config and apply_config(base_revision=...). Never approve a pending config proposal without the user.\n\nEvents are pulled, never pushed: subscribe_events, then get_events. Supervised apps restart on their own according to their restart policy, and apps with watch: in their config restart when watched files change.\n\nUpdates: if a result carries update_notice, a new jack-ketch version is installed. Tell the user before anything restarts the daemon: restarting stops every managed process. Never restart the daemon yourself without their go-ahead.\n\nDo not run one-off shell commands through jack-ketch (ls, cat, grep, find, git, docker, kubectl, package managers); use your own tools for those.",
+ "tools": [
+  {
+   "annotations": {
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Apply config"
+   },
+   "description": "Apply project config TOML as a new revision with hot reload. Pass base_revision (configRevision from get_project_info) for optimistic concurrency.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "base_revision": {
+      "type": "integer",
+      "description": "Revision the edit is based on (configRevision from get_project_info). 0 disables the check."
+     },
+     "message": {
+      "type": "string",
+      "description": "Revision message recorded in config history."
+     },
+     "workspace": {
+      "type": "string",
+      "description": "Absolute project path to act on. Omit to use this session's project."
+     },
+     "toml": {
+      "type": "string",
+      "description": "Full project config TOML (project layer). Read the current TOML from the jack-ketch://project/config resource or the web Config page first."
+     }
+    },
+    "required": [
+     "toml"
+    ],
+    "additionalProperties": false
+   },
+   "name": "apply_config",
+   "outputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   },
+   "title": "Apply config"
+  },
+  {
+   "annotations": {
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Clear logs"
+   },
+   "description": "Clear the captured log buffer(s) of a process.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string",
+      "description": "The process_id returned by start_process."
+     },
+     "stream": {
+      "type": "string",
+      "description": "Which buffer to clear: all (default), stdout or stderr."
+     }
+    },
+    "required": [
+     "process_id"
+    ],
+    "additionalProperties": false
+   },
+   "name": "clear_logs",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string"
+     },
+     "cleared": {
+      "type": "boolean"
+     },
+     "removed": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "process_id",
+     "cleared"
+    ],
+    "additionalProperties": false
+   },
+   "title": "Clear logs"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Credential proxy"
+   },
+   "description": "Open a short-lived local proxy (127.0.0.1:<port>) that forwards to the app and attaches a credential profile to every request, so curl, Playwright, e2e suites or a browser can run as an authenticated user without you ever seeing the secret. Secret values are scrubbed from responses and Set-Cookie headers are kept inside jack-ketch. Starting a proxy needs the user's approval; it expires after ttl_minutes (default 30) and can be stopped with action=stop. WebSocket upgrades are not supported.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string",
+      "description": "start, stop or list."
+     },
+     "profile": {
+      "type": "string",
+      "description": "start: credential profile name from list_credentials."
+     },
+     "process_id": {
+      "type": "string",
+      "description": "start: running process whose port is the upstream (or pass upstream)."
+     },
+     "upstream": {
+      "type": "string",
+      "description": "start: upstream base URL, for example http://localhost:3000."
+     },
+     "port": {
+      "type": "integer",
+      "description": "start: port to use when the process listens on several."
+     },
+     "ttl_minutes": {
+      "type": "integer",
+      "description": "start: lifetime in minutes (default 30, max 480)."
+     },
+     "label": {
+      "type": "string",
+      "description": "start: short note shown next to the proxy in the web UI."
+     },
+     "id": {
+      "type": "string",
+      "description": "stop: proxy id."
+     },
+     "confirmed": {
+      "type": "boolean",
+      "description": "Set only after the user approved opening the proxy."
+     },
+     "workspace": {
+      "type": "string",
+      "description": "Absolute project path to act on. Omit to use this session's project."
+     }
+    },
+    "required": [
+     "action"
+    ],
+    "additionalProperties": false
+   },
+   "name": "credential_proxy",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "proxy": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "id": {
+        "type": "string"
+       },
+       "profile": {
+        "type": "string"
+       },
+       "upstream": {
+        "type": "string"
+       },
+       "url": {
+        "type": "string"
+       },
+       "label": {
+        "type": "string"
+       },
+       "created_at": {
+        "type": "integer"
+       },
+       "expires_at": {
+        "type": "integer"
+       },
+       "requests": {
+        "type": "integer"
+       },
+       "refreshes": {
+        "type": "integer"
+       },
+       "last_status": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "id",
+       "profile",
+       "upstream",
+       "url",
+       "created_at",
+       "expires_at",
+       "requests",
+       "refreshes"
+      ],
+      "additionalProperties": false
+     },
+     "proxies": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "profile": {
+         "type": "string"
+        },
+        "upstream": {
+         "type": "string"
+        },
+        "url": {
+         "type": "string"
+        },
+        "label": {
+         "type": "string"
+        },
+        "created_at": {
+         "type": "integer"
+        },
+        "expires_at": {
+         "type": "integer"
+        },
+        "requests": {
+         "type": "integer"
+        },
+        "refreshes": {
+         "type": "integer"
+        },
+        "last_status": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "id",
+        "profile",
+        "upstream",
+        "url",
+        "created_at",
+        "expires_at",
+        "requests",
+        "refreshes"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "stopped": {
+      "type": "boolean"
+     },
+     "usage": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "proxies"
+    ],
+    "additionalProperties": false
+   },
+   "title": "Credential proxy"
+  },
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Diagnose process"
+   },
+   "description": "Explain why a process failed or is erroring: category (missing_env, invalid_credentials, missing_dependency, missing_tool, service_unreachable, port_in_use, migration_pending, code_error, ...), evidence lines, who must act (user, agent, or agent_with_approval), plain steps, suggested fix commands flagged needs_approval, and for env problems the exact missing keys with hints from .env.example and the file to add them to. Follow its guidance field.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string",
+      "description": "The process_id to diagnose (any state; for a running process it inspects recent errors)."
+     }
+    },
+    "required": [
+     "process_id"
+    ],
+    "additionalProperties": false
+   },
+   "name": "diagnose_process",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     },
+     "exit_code": {
+      "type": [
+       "null",
+       "integer"
+      ]
+     },
+     "failing": {
+      "type": "boolean"
+     },
+     "category": {
+      "type": "string"
+     },
+     "actor": {
+      "type": "string"
+     },
+     "summary": {
+      "type": "string"
+     },
+     "issues": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "category": {
+         "type": "string"
+        },
+        "summary": {
+         "type": "string"
+        },
+        "actor": {
+         "type": "string"
+        },
+        "evidence": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "string"
+         }
+        },
+        "steps": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "string"
+         }
+        },
+        "fixes": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string"
+           },
+           "description": {
+            "type": "string"
+           },
+           "command": {
+            "type": "string"
+           },
+           "workdir": {
+            "type": "string"
+           },
+           "needs_approval": {
+            "type": "boolean"
+           }
+          },
+          "required": [
+           "kind",
+           "description",
+           "needs_approval"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       "required": [
+        "category",
+        "summary",
+        "actor"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "missing_env": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "key": {
+         "type": "string"
+        },
+        "hint": {
+         "type": "string"
+        },
+        "example": {
+         "type": "string"
+        },
+        "source": {
+         "type": "string"
+        },
+        "add_to": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "key"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "env_files": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "string"
+      }
+     },
+     "service": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "name": {
+        "type": "string"
+       },
+       "host": {
+        "type": "string"
+       },
+       "port": {
+        "type": "integer"
+       },
+       "image": {
+        "type": "string"
+       },
+       "run_hint": {
+        "type": "string"
+       },
+       "project_app": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "name"
+      ],
+      "additionalProperties": false
+     },
+     "tail": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "string"
+      }
+     },
+     "guidance": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "process_id",
+     "status",
+     "failing",
+     "category",
+     "actor",
+     "summary",
+     "guidance"
+    ],
+    "additionalProperties": false
+   },
+   "title": "Diagnose process"
+  },
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Audit log"
+   },
+   "description": "Recent mutating calls recorded by jack-ketch for this project, with secrets redacted.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "lines": {
+      "type": "integer",
+      "description": "Maximum audit lines to return (default 100)."
+     },
+     "contains": {
+      "type": "string",
+      "description": "Only return lines containing this substring."
+     },
+     "workspace": {
+      "type": "string",
+      "description": "Absolute project path to act on. Omit to use this session's project."
+     }
+    },
+    "additionalProperties": false
+   },
+   "name": "get_audit_log",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "lines": {
+      "type": "integer"
+     },
+     "entries": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "time": {
+         "type": "string"
+        },
+        "tool": {
+         "type": "string"
+        },
+        "args": {
+         "type": "object",
+         "additionalProperties": true
+        },
+        "result": {
+         "type": "string"
+        },
+        "duration_ms": {
+         "type": "integer"
+        },
+        "caller": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "time",
+        "tool",
+        "result",
+        "duration_ms"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "required": [
+     "lines",
+     "entries"
+    ],
+    "additionalProperties": false
+   },
+   "title": "Audit log"
+  },
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Get errors"
+   },
+   "description": "Errors a process printed, grouped and deduplicated instead of raw log lines: compiler and type errors (tsc, go, rustc, C#, vite/webpack), exceptions and panics with their stack traces, test failures (pytest, jest, vitest, go test), lint errors (eslint) and error-level log lines. Each group has kind, message, count, the source locations (file, line, column; in_project=true for files in this project, listed first) and a short sample. Use it right after a build, test run or failed wait instead of paging through get_logs. Pass baseline=<cursor taken before your edit> to see which errors are new.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string",
+      "description": "The process_id returned by start_process."
+     },
+     "since": {
+      "type": "string",
+      "description": "Scan from here: \"instance\" (default, the current run), \"all\" (everything retained), or a cursor from get_logs, wait_for_log or an earlier get_errors."
+     },
+     "baseline": {
+      "type": "string",
+      "description": "A cursor taken before your change (from get_logs, wait_for_log or get_errors). Errors already printed before it are marked new=false, so new=true groups are the ones your change introduced."
+     },
+     "limit": {
+      "type": "integer",
+      "description": "Maximum groups to return (default 20)."
+     }
+    },
+    "required": [
+     "process_id"
+    ],
+    "additionalProperties": false
+   },
+   "name": "get_errors",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string"
+     },
+     "instance_id": {
+      "type": "string"
+     },
+     "groups": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "fingerprint": {
+         "type": "string"
+        },
+        "kind": {
+         "type": "string"
+        },
+        "message": {
+         "type": "string"
+        },
+        "count": {
+         "type": "integer"
+        },
+        "first_seen": {
+         "type": "string"
+        },
+        "last_seen": {
+         "type": "string"
+        },
+        "first_id": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "stream": {
+         "type": "string"
+        },
+        "locations": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "object",
+          "properties": {
+           "file": {
+            "type": "string"
+           },
+           "line": {
+            "type": "integer"
+           },
+           "column": {
+            "type": "integer"
+           },
+           "in_project": {
+            "type": "boolean"
+           }
+          },
+          "required": [
+           "file",
+           "in_project"
+          ],
+          "additionalProperties": false
+         }
+        },
+        "sample": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "string"
+         }
+        },
+        "new": {
+         "type": "boolean"
+        }
+       },
+       "required": [
+        "fingerprint",
+        "kind",
+        "message",
+        "count",
+        "first_id"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "total_errors": {
+      "type": "integer"
+     },
+     "new_groups": {
+      "type": "integer"
+     },
+     "scanned_from": {
+      "type": "string"
+     },
+     "cursor": {
+      "type": "string"
+     },
+     "truncated": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "process_id",
+     "groups",
+     "total_errors",
+     "cursor"
+    ],
+    "additionalProperties": false
+   },
+   "title": "Get errors"
+  },
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Get events"
+   },
+   "description": "Drain buffered events from a subscription without blocking; dropped counts events lost to buffer overflow.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "subscription_id": {
+      "type": "string",
+      "description": "The subscription_id returned by subscribe_events."
+     },
+     "limit": {
+      "type": "integer",
+      "description": "Maximum events to drain; empty or <=0 drains all buffered."
+     }
+    },
+    "required": [
+     "subscription_id"
+    ],
+    "additionalProperties": false
+   },
+   "name": "get_events",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "subscription_id": {
+      "type": "string"
+     },
+     "events": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "type": {
+         "type": "string"
+        },
+        "process_id": {
+         "type": "string"
+        },
+        "instance_id": {
+         "type": "string"
+        },
+        "timestamp": {
+         "type": "string"
+        },
+        "payload": true
+       },
+       "required": [
+        "id",
+        "type",
+        "process_id",
+        "timestamp",
+        "payload"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "dropped": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "subscription_id",
+     "events",
+     "dropped"
+    ],
+    "additionalProperties": false
+   },
+   "title": "Get events"
+  },
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Get logs"
+   },
+   "description": "Read captured stdout/stderr of a process. Bounded by lines (default 100); filter with stream (stdout or stderr), contains (substring), pattern (regex) and level (debug, info, warn, error). The result carries cursor: pass it back as since to read only lines printed after this call instead of re-reading the same tail. compact=true folds repeated lines and dependency stack frames. For errors prefer get_errors. Start with stream=stderr when diagnosing. Do not poll in a loop; use wait_for_log to wait.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string",
+      "description": "The process_id returned by start_process."
+     },
+     "stream": {
+      "type": "string",
+      "description": "all (default), stdout or stderr."
+     },
+     "lines": {
+      "type": "integer",
+      "description": "Maximum lines (default 100, capped by the project config)."
+     },
+     "contains": {
+      "type": "string",
+      "description": "Only lines containing this substring."
+     },
+     "pattern": {
+      "type": "string",
+      "description": "Only lines matching this regular expression."
+     },
+     "level": {
+      "type": "string",
+      "description": "Only lines at this level parsed from level=... or \"level\":...: debug, info, warn or error."
+     },
+     "since": {
+      "type": "string",
+      "description": "Only lines after this point: the cursor returned by an earlier get_logs, wait_for_log or get_errors call (reads only what is new since then), \"instance\" for the current run only, or \"all\" (default)."
+     },
+     "compact": {
+      "type": "boolean",
+      "description": "Fold repeated lines into one entry with count and collapse dependency stack frames, to read more history in fewer tokens."
+     }
+    },
+    "required": [
+     "process_id"
+    ],
+    "additionalProperties": false
+   },
+   "name": "get_logs",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string"
+     },
+     "instance_id": {
+      "type": "string"
+     },
+     "entries": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "timestamp": {
+         "type": "string"
+        },
+        "stream": {
+         "type": "string"
+        },
+        "line": {
+         "type": "string"
+        },
+        "count": {
+         "type": "integer"
+        },
+        "last_id": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "folded": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "timestamp",
+        "stream",
+        "line"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "truncated": {
+      "type": "boolean"
+     },
+     "returned_lines": {
+      "type": "integer"
+     },
+     "available_lines": {
+      "type": "integer"
+     },
+     "source": {
+      "type": "string"
+     },
+     "cursor": {
+      "type": "string"
+     },
+     "compacted_lines": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "process_id",
+     "entries",
+     "truncated",
+     "returned_lines",
+     "available_lines"
+    ],
+    "additionalProperties": false
+   },
+   "title": "Get logs"
+  },
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Process environment"
+   },
+   "description": "Show the environment a process runs with: the layers merged at start, or live=true to read /proc on Linux. Secret-like values are masked unless reveal=true.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string",
+      "description": "The process_id returned by start_process."
+     },
+     "live": {
+      "type": "boolean",
+      "description": "false (default): the env the runtime constructed (layers merged at start). true: read /proc/<pid>/environ — the ground-truth env, including anything uv/poetry/nvm injected after start. Unix only."
+     },
+     "reveal": {
+      "type": "boolean",
+      "description": "false (default): values of secret-like keys (secret/token/password/key patterns) are masked as ***. true: return raw values."
+     }
+    },
+    "required": [
+     "process_id"
+    ],
+    "additionalProperties": false
+   },
+   "name": "get_process_env",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string"
+     },
+     "live": {
+      "type": "boolean"
+     },
+     "pid": {
+      "type": "integer"
+     },
+     "env": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "string"
+      }
+     },
+     "source": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string"
+      }
+     },
+     "redacted": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "process_id",
+     "live",
+     "env"
+    ],
+    "additionalProperties": false
+   },
+   "title": "Process environment"
+  },
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Project info"
+   },
+   "description": "Where this session's project lives (ids, path, config revision, pending auto-detect proposal, attached sessions) and how this client is handled (harness, per-call wait limit). Call before editing config.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "workspace": {
+      "type": "string",
+      "description": "Absolute project path to act on. Omit to use this session's project."
+     }
+    },
+    "additionalProperties": false
+   },
+   "name": "get_project_info",
+   "outputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   },
+   "title": "Project info"
+  },
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "List apps"
+   },
+   "description": "List apps declared in the project config with command, workdir, type and whether they were auto-generated. Prefer start_process(app=...).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "workspace": {
+      "type": "string",
+      "description": "Absolute project path to act on. Omit to use this session's project."
+     }
+    },
+    "additionalProperties": false
+   },
+   "name": "list_apps",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "apps": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "type": {
+         "type": "string"
+        },
+        "workdir": {
+         "type": "string"
+        },
+        "command": {
+         "type": "string"
+        },
+        "args": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "string"
+         }
+        },
+        "configured": {
+         "type": "boolean"
+        },
+        "auto": {
+         "type": "boolean"
+        },
+        "autostart": {
+         "type": "boolean"
+        },
+        "lifetime": {
+         "type": "string"
+        },
+        "depends_on": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "string"
+         }
+        },
+        "description": {
+         "type": "string"
+        },
+        "env_sources": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "string"
+         }
+        },
+        "checks": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "string"
+         }
+        },
+        "default_mode": {
+         "type": "string"
+        },
+        "modes": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "object",
+          "properties": {
+           "name": {
+            "type": "string"
+           },
+           "description": {
+            "type": "string"
+           },
+           "command": {
+            "type": [
+             "null",
+             "array"
+            ],
+            "items": {
+             "type": "string"
+            }
+           },
+           "workdir": {
+            "type": "string"
+           },
+           "env_sources": {
+            "type": [
+             "null",
+             "array"
+            ],
+            "items": {
+             "type": "string"
+            }
+           },
+           "checks": {
+            "type": [
+             "null",
+             "array"
+            ],
+            "items": {
+             "type": "string"
+            }
+           },
+           "default": {
+            "type": "boolean"
+           }
+          },
+          "required": [
+           "name"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       "required": [
+        "name",
+        "type",
+        "workdir",
+        "configured"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "required": [
+     "apps"
+    ],
+    "additionalProperties": false
+   },
+   "title": "List apps"
+  },
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "List credentials"
+   },
+   "description": "Credential profiles the user configured in the web UI for this project (JWT, cookies, API keys, tenant id...). Shows each profile's name, environment, default flag, fields (name, kind, whether it holds a value, the value only when it is not secret), token status (ok, expiring, expired, rejected) and whether a login recipe can refresh it. Secret values are never returned. Use them by passing credential=<name> to probe (the default profile is applied automatically) or with ${cred:<field>} placeholders in the url, headers or body.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "workspace": {
+      "type": "string",
+      "description": "Absolute project path to act on. Omit to use this session's project."
+     }
+    },
+    "additionalProperties": false
+   },
+   "name": "list_credentials",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "profiles": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "description": {
+         "type": "string"
+        },
+        "environment": {
+         "type": "string"
+        },
+        "default": {
+         "type": "boolean"
+        },
+        "apps": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "string"
+         }
+        },
+        "fields": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "object",
+          "properties": {
+           "name": {
+            "type": "string"
+           },
+           "kind": {
+            "type": "string"
+           },
+           "target": {
+            "type": "string"
+           },
+           "secret": {
+            "type": "boolean"
+           },
+           "value": {
+            "type": "string"
+           },
+           "has_value": {
+            "type": "boolean"
+           },
+           "keep": {
+            "type": "boolean"
+           },
+           "expires_at": {
+            "type": "integer"
+           },
+           "updated_at": {
+            "type": "integer"
+           }
+          },
+          "required": [
+           "name",
+           "kind",
+           "secret",
+           "has_value"
+          ],
+          "additionalProperties": false
+         }
+        },
+        "recipe": {
+         "type": [
+          "null",
+          "object"
+         ],
+         "properties": {
+          "method": {
+           "type": "string"
+          },
+          "url": {
+           "type": "string"
+          },
+          "headers": {
+           "type": "object",
+           "additionalProperties": {
+            "type": "string"
+           }
+          },
+          "body": {
+           "type": "string"
+          },
+          "extract": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "object",
+            "properties": {
+             "source": {
+              "type": "string"
+             },
+             "path": {
+              "type": "string"
+             },
+             "field": {
+              "type": "string"
+             },
+             "kind": {
+              "type": "string"
+             },
+             "target": {
+              "type": "string"
+             },
+             "expires_in_path": {
+              "type": "string"
+             }
+            },
+            "required": [
+             "source",
+             "path",
+             "field"
+            ],
+            "additionalProperties": false
+           }
+          },
+          "ttl_seconds": {
+           "type": "integer"
+          }
+         },
+         "required": [
+          "url"
+         ],
+         "additionalProperties": false
+        },
+        "cookies": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "object",
+          "properties": {
+           "name": {
+            "type": "string"
+           },
+           "value": {
+            "type": "string"
+           },
+           "host": {
+            "type": "string"
+           },
+           "path": {
+            "type": "string"
+           },
+           "expires": {
+            "type": "integer"
+           },
+           "secure": {
+            "type": "boolean"
+           }
+          },
+          "required": [
+           "name"
+          ],
+          "additionalProperties": false
+         }
+        },
+        "capture_cookies": {
+         "type": "boolean"
+        },
+        "status": {
+         "type": "string"
+        },
+        "expires_at": {
+         "type": "integer"
+        },
+        "created_at": {
+         "type": "integer"
+        },
+        "updated_at": {
+         "type": "integer"
+        },
+        "last_used_at": {
+         "type": "integer"
+        },
+        "last_refresh_at": {
+         "type": "integer"
+        },
+        "last_error": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "id",
+        "name",
+        "default",
+        "fields",
+        "capture_cookies",
+        "status",
+        "created_at",
+        "updated_at"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "hint": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "profiles"
+    ],
+    "additionalProperties": false
+   },
+   "title": "List credentials"
+  },
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "List processes"
+   },
+   "description": "List managed processes, including exited ones kept for a few minutes. Call this first to re-attach instead of starting duplicates. scope: workspace (default), project, or all.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "scope": {
+      "type": "string",
+      "description": "workspace (default), project (all checkouts of this project) or all (every project on this machine)."
+     },
+     "workspace": {
+      "type": "string",
+      "description": "Absolute project path to act on. Omit to use this session's project."
+     }
+    },
+    "additionalProperties": false
+   },
+   "name": "list_processes",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "processes": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "process_id": {
+         "type": "string"
+        },
+        "instance_id": {
+         "type": "string"
+        },
+        "status": {
+         "type": "string"
+        },
+        "command": {
+         "type": "string"
+        },
+        "profile": {
+         "type": "string"
+        },
+        "app": {
+         "type": "string"
+        },
+        "mode": {
+         "type": "string"
+        },
+        "pid": {
+         "type": "integer"
+        },
+        "health": {
+         "type": "string"
+        },
+        "exit_code": {
+         "type": [
+          "null",
+          "integer"
+         ]
+        },
+        "started_at": {
+         "type": "string"
+        },
+        "workspace_id": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "process_id",
+        "status",
+        "command"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "update_notice": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "processes"
+    ],
+    "additionalProperties": false
+   },
+   "title": "List processes"
+  },
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "List projects"
+   },
+   "description": "Projects and workspace paths known to jack-ketch on this machine.",
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": false
+   },
+   "name": "list_projects",
+   "outputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   },
+   "title": "List projects"
+  },
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "List sessions"
+   },
+   "description": "Agents and UIs currently attached to this project, with their client names.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "workspace": {
+      "type": "string",
+      "description": "Absolute project path to act on. Omit to use this session's project."
+     }
+    },
+    "additionalProperties": false
+   },
+   "name": "list_sessions",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "sessions": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "additionalProperties": true
+      }
+     }
+    },
+    "required": [
+     "sessions"
+    ],
+    "additionalProperties": false
+   },
+   "title": "List sessions"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Open shell"
+   },
+   "description": "Start an interactive shell in the environment and working directory of a process (process_id), a configured app (app) or an OS process (pid, Linux). Drive it with send_stdin and read it with get_logs; it stops automatically after this session ends. Use it to run commands with the app's toolchain, not for general shell work.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string",
+      "description": "Clone the environment+workdir of this running process. Mutually exclusive with app and pid."
+     },
+     "app": {
+      "type": "string",
+      "description": "Clone the resolved environment+workdir of this configured app from the project config. Mutually exclusive with process_id and pid."
+     },
+     "pid": {
+      "type": "integer",
+      "description": "OS process id: shell into any process's workdir+env via /proc/<pid> (Linux). Mutually exclusive with process_id and app."
+     },
+     "shell": {
+      "type": "string",
+      "description": "Shell to launch (absolute path or name). Default $SHELL, then /bin/sh."
+     },
+     "workspace": {
+      "type": "string",
+      "description": "Absolute project path to act on. Omit to use this session's project."
+     }
+    },
+    "additionalProperties": false
+   },
+   "name": "open_shell",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string"
+     },
+     "instance_id": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     },
+     "app": {
+      "type": "string"
+     },
+     "mode": {
+      "type": "string"
+     },
+     "profile": {
+      "type": "string"
+     },
+     "command": {
+      "type": "string"
+     },
+     "args": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "string"
+      }
+     },
+     "workdir": {
+      "type": "string"
+     },
+     "readiness": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "string"
+      }
+     },
+     "wait": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "mode": {
+        "type": "string"
+       },
+       "ready": {
+        "type": "boolean"
+       },
+       "exited": {
+        "type": "boolean"
+       },
+       "timeout": {
+        "type": "boolean"
+       },
+       "exit_code": {
+        "type": [
+         "null",
+         "integer"
+        ]
+       },
+       "line": {
+        "type": "string"
+       },
+       "waited_ms": {
+        "type": "integer"
+       },
+       "clamped": {
+        "type": "boolean"
+       },
+       "hint": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "mode"
+      ],
+      "additionalProperties": false
+     },
+     "save_suggestion": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "process_id": {
+        "type": "string"
+       },
+       "kind": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "app": {
+        "type": "string"
+       },
+       "mode": {
+        "type": "string"
+       },
+       "new_app": {
+        "type": "boolean"
+       },
+       "mode_exists": {
+        "type": "boolean"
+       },
+       "type": {
+        "type": "string"
+       },
+       "command": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "workdir": {
+        "type": "string"
+       },
+       "env_sources": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "file": {
+           "type": "string"
+          },
+          "optional": {
+           "type": "boolean"
+          },
+          "vars": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "string"
+           }
+          }
+         },
+         "additionalProperties": false
+        }
+       },
+       "ask": {
+        "type": "string"
+       },
+       "next": {
+        "type": "string"
+       },
+       "toml": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "process_id",
+       "kind",
+       "reason",
+       "app",
+       "mode",
+       "new_app",
+       "toml",
+       "ask",
+       "next"
+      ],
+      "additionalProperties": false
+     },
+     "diagnosis": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "process_id": {
+        "type": "string"
+       },
+       "status": {
+        "type": "string"
+       },
+       "exit_code": {
+        "type": [
+         "null",
+         "integer"
+        ]
+       },
+       "failing": {
+        "type": "boolean"
+       },
+       "category": {
+        "type": "string"
+       },
+       "actor": {
+        "type": "string"
+       },
+       "summary": {
+        "type": "string"
+       },
+       "issues": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "category": {
+           "type": "string"
+          },
+          "summary": {
+           "type": "string"
+          },
+          "actor": {
+           "type": "string"
+          },
+          "evidence": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "string"
+           }
+          },
+          "steps": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "string"
+           }
+          },
+          "fixes": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "object",
+            "properties": {
+             "kind": {
+              "type": "string"
+             },
+             "description": {
+              "type": "string"
+             },
+             "command": {
+              "type": "string"
+             },
+             "workdir": {
+              "type": "string"
+             },
+             "needs_approval": {
+              "type": "boolean"
+             }
+            },
+            "required": [
+             "kind",
+             "description",
+             "needs_approval"
+            ],
+            "additionalProperties": false
+           }
+          }
+         },
+         "required": [
+          "category",
+          "summary",
+          "actor"
+         ],
+         "additionalProperties": false
+        }
+       },
+       "missing_env": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "key": {
+           "type": "string"
+          },
+          "hint": {
+           "type": "string"
+          },
+          "example": {
+           "type": "string"
+          },
+          "source": {
+           "type": "string"
+          },
+          "add_to": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "key"
+         ],
+         "additionalProperties": false
+        }
+       },
+       "env_files": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "service": {
+        "type": [
+         "null",
+         "object"
+        ],
+        "properties": {
+         "name": {
+          "type": "string"
+         },
+         "host": {
+          "type": "string"
+         },
+         "port": {
+          "type": "integer"
+         },
+         "image": {
+          "type": "string"
+         },
+         "run_hint": {
+          "type": "string"
+         },
+         "project_app": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "name"
+        ],
+        "additionalProperties": false
+       },
+       "tail": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "guidance": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "process_id",
+       "status",
+       "failing",
+       "category",
+       "actor",
+       "summary",
+       "guidance"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "required": [
+     "process_id",
+     "instance_id",
+     "status",
+     "command",
+     "workdir"
+    ],
+    "additionalProperties": false
+   },
+   "title": "Open shell"
+  },
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Plan config"
+   },
+   "description": "Diff proposed project config TOML against the active revision: apps added, removed, needing restart or applied live.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "workspace": {
+      "type": "string",
+      "description": "Absolute project path to act on. Omit to use this session's project."
+     },
+     "toml": {
+      "type": "string",
+      "description": "Full project config TOML."
+     }
+    },
+    "required": [
+     "toml"
+    ],
+    "additionalProperties": false
+   },
+   "name": "plan_config",
+   "outputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   },
+   "title": "Plan config"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Probe process"
+   },
+   "description": "Exercise a running process at runtime: send an HTTP request (or TCP connect) and get status, headers, body and the exact log lines the process printed while handling it, in one call. Use it to show the user a fix or feature working live. GET/HEAD/OPTIONS to localhost run directly; other methods or non-local targets need the user's approval (confirmed=true). Authenticated calls: when the user configured credential profiles (list_credentials) the default profile is attached automatically, or pass credential=<name>; tokens, cookies and tenant headers are added by jack-ketch and never shown to you, and a rejected or expired credential is reported in credential_status and credential_hint for the user to fix in the web UI. The result's check object can be saved with save_run_config(checks=[...]) for one-call re-verification via run_checks.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string",
+      "description": "Running process to exercise; its logs during the request are returned."
+     },
+     "url": {
+      "type": "string",
+      "description": "Path like /api/users (resolved against the port the process listens on, or PORT from its env) or a full http(s) URL. ${VAR} expands from the process env."
+     },
+     "method": {
+      "type": "string",
+      "description": "HTTP method, default GET. Non-GET/HEAD/OPTIONS needs the user's approval (confirmed=true)."
+     },
+     "headers": {
+      "type": "object",
+      "description": "Request headers; values expand ${VAR} from the process env (for example Authorization: Bearer ${API_TOKEN}).",
+      "additionalProperties": {
+       "type": "string"
+      }
+     },
+     "body": {
+      "type": "string",
+      "description": "Request body; JSON bodies get Content-Type application/json automatically."
+     },
+     "port": {
+      "type": "integer",
+      "description": "Port to use for a path url when the process listens on several."
+     },
+     "tcp": {
+      "type": "string",
+      "description": "host:port to connect to instead of an HTTP request."
+     },
+     "expect_status": {
+      "type": "integer",
+      "description": "Expected status code; default treats 4xx/5xx as failure."
+     },
+     "expect_contains": {
+      "type": "string",
+      "description": "Substring the response body must contain."
+     },
+     "timeout_ms": {
+      "type": "integer",
+      "description": "Request timeout (default 10000, max 120000)."
+     },
+     "settle_ms": {
+      "type": "integer",
+      "description": "How long to keep collecting logs after the response (default 300)."
+     },
+     "confirmed": {
+      "type": "boolean",
+      "description": "Set only after the user approved a data-changing method or a non-local target."
+     },
+     "credential": {
+      "type": "string",
+      "description": "Credential profile (list_credentials) whose token, cookies, tenant headers... jack-ketch attaches to the request without revealing them. Omit to use the project's default profile; \"none\" sends the request without credentials. ${cred:<field>} placeholders in url, headers and body expand from the same profile."
+     }
+    },
+    "required": [
+     "process_id"
+    ],
+    "additionalProperties": false
+   },
+   "name": "probe",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "process_id": {
+      "type": "string"
+     },
+     "method": {
+      "type": "string"
+     },
+     "url": {
+      "type": "string"
+     },
+     "tcp": {
+      "type": "string"
+     },
+     "ok": {
+      "type": "boolean"
+     },
+     "status": {
+      "type": "integer"
+     },
+     "status_text": {
+      "type": "string"
+     },
+     "duration_ms": {
+      "type": "integer"
+     },
+     "headers": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string"
+      }
+     },
+     "body": {
+      "type": "string"
+     },
+     "body_bytes": {
+      "type": "integer"
+     },
+     "body_truncated": {
+      "type": "boolean"
+     },
+     "error": {
+      "type": "string"
+     },
+     "failures": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "string"
+      }
+     },
+     "logs": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "timestamp": {
+         "type": "string"
+        },
+        "stream": {
+         "type": "string"
+        },
+        "line": {
+         "type": "string"
+        },
+        "count": {
+         "type": "integer"
+        },
+        "last_id": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "folded": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "timestamp",
+        "stream",
+        "line"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "logs_truncated": {
+      "type": "boolean"
+     },
+     "error_logs": {
+      "type": "integer"
+     },
+     "listening_ports": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "integer"
+      }
+     },
+     "process_status": {
+      "type": "string"
+     },
+     "check": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "name": {
+        "type": "string"
+       },
+       "method": {
+        "type": "string"
+       },
+       "url": {
+        "type": "string"
+       },
+       "tcp": {
+        "type": "string"
+       },
+       "headers": {
+        "type": "object",
+        "additionalProperties": {
+         "type": "string"
+        }
+       },
+       "body": {
+        "type": "string"
+       },
+       "expect_status": {
+        "type": "integer"
+       },
+       "expect_contains": {
+        "type": "string"
+       },
+       "timeout_ms": {
+        "type": "integer"
+       },
+       "credential": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "name"
+      ],
+      "additionalProperties": false
+     },
+     "credential": {
+      "type": "string"
+     },
+     "credential_status": {
+      "type": "string"
+     },
+     "credential_refreshed": {
+      "type": "boolean"
+     },
+     "credential_hint": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "process_id",
+     "ok",
+     "duration_ms",
+     "logs"
+    ],
+    "additionalProperties": false
+   },
+   "title": "Probe process"
+  },
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Process status"
+   },
+   "description": "Lifecycle state of one process: status, pid, exit code, restarts, health (healthy/unhealthy) and restart policy.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string",
+      "description": "The process_id returned by start_process."
+     }
+    },
+    "required": [
+     "process_id"
+    ],
+    "additionalProperties": false
+   },
+   "name": "process_status",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string"
+     },
+     "instance_id": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     },
+     "pid": {
+      "type": "integer"
+     },
+     "app": {
+      "type": "string"
+     },
+     "mode": {
+      "type": "string"
+     },
+     "command": {
+      "type": "string"
+     },
+     "args": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "string"
+      }
+     },
+     "workdir": {
+      "type": "string"
+     },
+     "profile": {
+      "type": "string"
+     },
+     "started_at": {
+      "type": "string"
+     },
+     "exited_at": {
+      "type": [
+       "null",
+       "string"
+      ]
+     },
+     "exit_code": {
+      "type": [
+       "null",
+       "integer"
+      ]
+     },
+     "restarts": {
+      "type": "integer"
+     },
+     "stdout_lines": {
+      "type": "integer"
+     },
+     "stderr_lines": {
+      "type": "integer"
+     },
+     "pgid": {
+      "type": "integer"
+     },
+     "health": {
+      "type": "string"
+     },
+     "consecutive_failures": {
+      "type": "integer"
+     },
+     "backoff_state": {
+      "type": "string"
+     },
+     "restart_policy": {
+      "type": "string"
+     },
+     "memory_bytes": {
+      "type": "integer"
+     },
+     "cpu_usage_nanos": {
+      "type": "integer"
+     },
+     "diagnosis": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "process_id": {
+        "type": "string"
+       },
+       "status": {
+        "type": "string"
+       },
+       "exit_code": {
+        "type": [
+         "null",
+         "integer"
+        ]
+       },
+       "failing": {
+        "type": "boolean"
+       },
+       "category": {
+        "type": "string"
+       },
+       "actor": {
+        "type": "string"
+       },
+       "summary": {
+        "type": "string"
+       },
+       "issues": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "category": {
+           "type": "string"
+          },
+          "summary": {
+           "type": "string"
+          },
+          "actor": {
+           "type": "string"
+          },
+          "evidence": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "string"
+           }
+          },
+          "steps": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "string"
+           }
+          },
+          "fixes": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "object",
+            "properties": {
+             "kind": {
+              "type": "string"
+             },
+             "description": {
+              "type": "string"
+             },
+             "command": {
+              "type": "string"
+             },
+             "workdir": {
+              "type": "string"
+             },
+             "needs_approval": {
+              "type": "boolean"
+             }
+            },
+            "required": [
+             "kind",
+             "description",
+             "needs_approval"
+            ],
+            "additionalProperties": false
+           }
+          }
+         },
+         "required": [
+          "category",
+          "summary",
+          "actor"
+         ],
+         "additionalProperties": false
+        }
+       },
+       "missing_env": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "key": {
+           "type": "string"
+          },
+          "hint": {
+           "type": "string"
+          },
+          "example": {
+           "type": "string"
+          },
+          "source": {
+           "type": "string"
+          },
+          "add_to": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "key"
+         ],
+         "additionalProperties": false
+        }
+       },
+       "env_files": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "service": {
+        "type": [
+         "null",
+         "object"
+        ],
+        "properties": {
+         "name": {
+          "type": "string"
+         },
+         "host": {
+          "type": "string"
+         },
+         "port": {
+          "type": "integer"
+         },
+         "image": {
+          "type": "string"
+         },
+         "run_hint": {
+          "type": "string"
+         },
+         "project_app": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "name"
+        ],
+        "additionalProperties": false
+       },
+       "tail": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "guidance": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "process_id",
+       "status",
+       "failing",
+       "category",
+       "actor",
+       "summary",
+       "guidance"
+      ],
+      "additionalProperties": false
+     },
+     "save_suggestion": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "process_id": {
+        "type": "string"
+       },
+       "kind": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "app": {
+        "type": "string"
+       },
+       "mode": {
+        "type": "string"
+       },
+       "new_app": {
+        "type": "boolean"
+       },
+       "mode_exists": {
+        "type": "boolean"
+       },
+       "type": {
+        "type": "string"
+       },
+       "command": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "workdir": {
+        "type": "string"
+       },
+       "env_sources": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "file": {
+           "type": "string"
+          },
+          "optional": {
+           "type": "boolean"
+          },
+          "vars": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "string"
+           }
+          }
+         },
+         "additionalProperties": false
+        }
+       },
+       "ask": {
+        "type": "string"
+       },
+       "next": {
+        "type": "string"
+       },
+       "toml": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "process_id",
+       "kind",
+       "reason",
+       "app",
+       "mode",
+       "new_app",
+       "toml",
+       "ask",
+       "next"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "required": [
+     "process_id",
+     "status",
+     "command",
+     "workdir",
+     "restarts",
+     "stdout_lines",
+     "stderr_lines"
+    ],
+    "additionalProperties": false
+   },
+   "title": "Process status"
+  },
+  {
+   "annotations": {
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Remove process"
+   },
+   "description": "Forget a terminated process and free its log buffers. A running process is refused unless force=true, which stops it first.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string",
+      "description": "The process_id returned by start_process."
+     },
+     "force": {
+      "type": "boolean",
+      "description": "Stop the process first if it is still running, then remove it. Default false (running processes are refused)."
+     }
+    },
+    "required": [
+     "process_id"
+    ],
+    "additionalProperties": false
+   },
+   "name": "remove_process",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string"
+     },
+     "removed": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "process_id",
+     "removed"
+    ],
+    "additionalProperties": false
+   },
+   "title": "Remove process"
+  },
+  {
+   "annotations": {
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Resolve proposal"
+   },
+   "description": "Approve or dismiss a pending auto-detected config proposal. Only act on the user's explicit decision; when the client supports it, the user is asked to confirm.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "proposal_id": {
+      "type": "string",
+      "description": "Proposal id from get_project_info; empty uses the current pending proposal."
+     },
+     "action": {
+      "type": "string",
+      "description": "approve or dismiss."
+     },
+     "workspace": {
+      "type": "string",
+      "description": "Absolute project path to act on. Omit to use this session's project."
+     }
+    },
+    "required": [
+     "action"
+    ],
+    "additionalProperties": false
+   },
+   "name": "resolve_config_proposal",
+   "outputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   },
+   "title": "Resolve proposal"
+  },
+  {
+   "annotations": {
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Restart process"
+   },
+   "description": "Restart a process with the same start specification after code or config changes. Keeps the process_id and its log history.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string",
+      "description": "The process_id returned by start_process."
+     }
+    },
+    "required": [
+     "process_id"
+    ],
+    "additionalProperties": false
+   },
+   "name": "restart_process",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string"
+     },
+     "instance_id": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     },
+     "app": {
+      "type": "string"
+     },
+     "mode": {
+      "type": "string"
+     },
+     "profile": {
+      "type": "string"
+     },
+     "command": {
+      "type": "string"
+     },
+     "args": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "string"
+      }
+     },
+     "workdir": {
+      "type": "string"
+     },
+     "readiness": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "string"
+      }
+     },
+     "wait": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "mode": {
+        "type": "string"
+       },
+       "ready": {
+        "type": "boolean"
+       },
+       "exited": {
+        "type": "boolean"
+       },
+       "timeout": {
+        "type": "boolean"
+       },
+       "exit_code": {
+        "type": [
+         "null",
+         "integer"
+        ]
+       },
+       "line": {
+        "type": "string"
+       },
+       "waited_ms": {
+        "type": "integer"
+       },
+       "clamped": {
+        "type": "boolean"
+       },
+       "hint": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "mode"
+      ],
+      "additionalProperties": false
+     },
+     "save_suggestion": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "process_id": {
+        "type": "string"
+       },
+       "kind": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "app": {
+        "type": "string"
+       },
+       "mode": {
+        "type": "string"
+       },
+       "new_app": {
+        "type": "boolean"
+       },
+       "mode_exists": {
+        "type": "boolean"
+       },
+       "type": {
+        "type": "string"
+       },
+       "command": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "workdir": {
+        "type": "string"
+       },
+       "env_sources": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "file": {
+           "type": "string"
+          },
+          "optional": {
+           "type": "boolean"
+          },
+          "vars": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "string"
+           }
+          }
+         },
+         "additionalProperties": false
+        }
+       },
+       "ask": {
+        "type": "string"
+       },
+       "next": {
+        "type": "string"
+       },
+       "toml": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "process_id",
+       "kind",
+       "reason",
+       "app",
+       "mode",
+       "new_app",
+       "toml",
+       "ask",
+       "next"
+      ],
+      "additionalProperties": false
+     },
+     "diagnosis": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "process_id": {
+        "type": "string"
+       },
+       "status": {
+        "type": "string"
+       },
+       "exit_code": {
+        "type": [
+         "null",
+         "integer"
+        ]
+       },
+       "failing": {
+        "type": "boolean"
+       },
+       "category": {
+        "type": "string"
+       },
+       "actor": {
+        "type": "string"
+       },
+       "summary": {
+        "type": "string"
+       },
+       "issues": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "category": {
+           "type": "string"
+          },
+          "summary": {
+           "type": "string"
+          },
+          "actor": {
+           "type": "string"
+          },
+          "evidence": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "string"
+           }
+          },
+          "steps": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "string"
+           }
+          },
+          "fixes": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "object",
+            "properties": {
+             "kind": {
+              "type": "string"
+             },
+             "description": {
+              "type": "string"
+             },
+             "command": {
+              "type": "string"
+             },
+             "workdir": {
+              "type": "string"
+             },
+             "needs_approval": {
+              "type": "boolean"
+             }
+            },
+            "required": [
+             "kind",
+             "description",
+             "needs_approval"
+            ],
+            "additionalProperties": false
+           }
+          }
+         },
+         "required": [
+          "category",
+          "summary",
+          "actor"
+         ],
+         "additionalProperties": false
+        }
+       },
+       "missing_env": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "key": {
+           "type": "string"
+          },
+          "hint": {
+           "type": "string"
+          },
+          "example": {
+           "type": "string"
+          },
+          "source": {
+           "type": "string"
+          },
+          "add_to": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "key"
+         ],
+         "additionalProperties": false
+        }
+       },
+       "env_files": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "service": {
+        "type": [
+         "null",
+         "object"
+        ],
+        "properties": {
+         "name": {
+          "type": "string"
+         },
+         "host": {
+          "type": "string"
+         },
+         "port": {
+          "type": "integer"
+         },
+         "image": {
+          "type": "string"
+         },
+         "run_hint": {
+          "type": "string"
+         },
+         "project_app": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "name"
+        ],
+        "additionalProperties": false
+       },
+       "tail": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "guidance": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "process_id",
+       "status",
+       "failing",
+       "category",
+       "actor",
+       "summary",
+       "guidance"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "required": [
+     "process_id",
+     "instance_id",
+     "status",
+     "command",
+     "workdir"
+    ],
+    "additionalProperties": false
+   },
+   "title": "Restart process"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Run checks"
+   },
+   "description": "Run the saved runtime checks (checks: in the app or mode config) against a running process and report pass/fail per check with the logs each request produced. Use after a change to re-verify behaviour in one call.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string",
+      "description": "Running process whose app/mode checks to run."
+     },
+     "app": {
+      "type": "string",
+      "description": "App name (when process_id is omitted, its running process is used)."
+     },
+     "mode": {
+      "type": "string",
+      "description": "Mode of the app; default mode when omitted."
+     },
+     "names": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Only run these checks."
+     },
+     "workspace": {
+      "type": "string",
+      "description": "Absolute project path to act on. Omit to use this session's project."
+     }
+    },
+    "additionalProperties": false
+   },
+   "name": "run_checks",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string"
+     },
+     "app": {
+      "type": "string"
+     },
+     "mode": {
+      "type": "string"
+     },
+     "passed": {
+      "type": "integer"
+     },
+     "failed": {
+      "type": "integer"
+     },
+     "results": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "process_id": {
+         "type": "string"
+        },
+        "method": {
+         "type": "string"
+        },
+        "url": {
+         "type": "string"
+        },
+        "tcp": {
+         "type": "string"
+        },
+        "ok": {
+         "type": "boolean"
+        },
+        "status": {
+         "type": "integer"
+        },
+        "status_text": {
+         "type": "string"
+        },
+        "duration_ms": {
+         "type": "integer"
+        },
+        "headers": {
+         "type": "object",
+         "additionalProperties": {
+          "type": "string"
+         }
+        },
+        "body": {
+         "type": "string"
+        },
+        "body_bytes": {
+         "type": "integer"
+        },
+        "body_truncated": {
+         "type": "boolean"
+        },
+        "error": {
+         "type": "string"
+        },
+        "failures": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "string"
+         }
+        },
+        "logs": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "integer",
+            "minimum": 0
+           },
+           "timestamp": {
+            "type": "string"
+           },
+           "stream": {
+            "type": "string"
+           },
+           "line": {
+            "type": "string"
+           },
+           "count": {
+            "type": "integer"
+           },
+           "last_id": {
+            "type": "integer",
+            "minimum": 0
+           },
+           "folded": {
+            "type": "integer"
+           }
+          },
+          "required": [
+           "timestamp",
+           "stream",
+           "line"
+          ],
+          "additionalProperties": false
+         }
+        },
+        "logs_truncated": {
+         "type": "boolean"
+        },
+        "error_logs": {
+         "type": "integer"
+        },
+        "listening_ports": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "integer"
+         }
+        },
+        "process_status": {
+         "type": "string"
+        },
+        "check": {
+         "type": [
+          "null",
+          "object"
+         ],
+         "properties": {
+          "name": {
+           "type": "string"
+          },
+          "method": {
+           "type": "string"
+          },
+          "url": {
+           "type": "string"
+          },
+          "tcp": {
+           "type": "string"
+          },
+          "headers": {
+           "type": "object",
+           "additionalProperties": {
+            "type": "string"
+           }
+          },
+          "body": {
+           "type": "string"
+          },
+          "expect_status": {
+           "type": "integer"
+          },
+          "expect_contains": {
+           "type": "string"
+          },
+          "timeout_ms": {
+           "type": "integer"
+          },
+          "credential": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "name"
+         ],
+         "additionalProperties": false
+        },
+        "credential": {
+         "type": "string"
+        },
+        "credential_status": {
+         "type": "string"
+        },
+        "credential_refreshed": {
+         "type": "boolean"
+        },
+        "credential_hint": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "process_id",
+        "ok",
+        "duration_ms",
+        "logs"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "required": [
+     "process_id",
+     "passed",
+     "failed",
+     "results"
+    ],
+    "additionalProperties": false
+   },
+   "title": "Run checks"
+  },
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Runtime stats"
+   },
+   "description": "Health of the runtime for this project: process counts by status, log pipeline drops and uptime.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "workspace": {
+      "type": "string",
+      "description": "Absolute project path to act on. Omit to use this session's project."
+     }
+    },
+    "additionalProperties": false
+   },
+   "name": "runtime_stats",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "total_processes": {
+      "type": "integer"
+     },
+     "processes_by_status": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "integer"
+      }
+     },
+     "processes": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "process_id": {
+         "type": "string"
+        },
+        "status": {
+         "type": "string"
+        },
+        "command": {
+         "type": "string"
+        },
+        "profile": {
+         "type": "string"
+        },
+        "restarts": {
+         "type": "integer"
+        },
+        "stdout_lines": {
+         "type": "integer"
+        },
+        "stderr_lines": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "process_id",
+        "status",
+        "command",
+        "restarts",
+        "stdout_lines",
+        "stderr_lines"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "log_store_dropped": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "forward_dropped": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "subscription_drops": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "uptime_seconds": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "total_processes",
+     "processes_by_status",
+     "processes",
+     "log_store_dropped",
+     "forward_dropped",
+     "subscription_drops",
+     "uptime_seconds"
+    ],
+    "additionalProperties": false
+   },
+   "title": "Runtime stats"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Save run config"
+   },
+   "description": "Save how a process was started (command, workdir, env vars and env files in priority order) as a named mode of an app in the project config, so next time it starts with start_process(app=..., mode=...). Call only after the user agreed to the save_suggestion question; with action=dismiss when they declined. Each way of running an app (dev, prod, headless, test, staging...) is its own mode.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string",
+      "description": "The process whose start setup (command, workdir, env, env file) is saved."
+     },
+     "action": {
+      "type": "string",
+      "description": "save (default) or dismiss (the user said no: never suggest this run again)."
+     },
+     "app": {
+      "type": "string",
+      "description": "App name to save under; defaults to save_suggestion.app. An existing app gets a new mode."
+     },
+     "mode": {
+      "type": "string",
+      "description": "Mode name (dev, prod, headless, test, staging...); defaults to save_suggestion.mode."
+     },
+     "scope": {
+      "type": "string",
+      "description": "project (default, shared by every checkout of this repo) or workspace (only this checkout)."
+     },
+     "description": {
+      "type": "string",
+      "description": "One line saying what this mode is for."
+     },
+     "set_default": {
+      "type": "boolean",
+      "description": "Make this mode the app's default_mode."
+     },
+     "overwrite": {
+      "type": "boolean",
+      "description": "Replace an existing mode of the same name that has different settings."
+     },
+     "env_sources": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "file": {
+         "type": "string"
+        },
+        "optional": {
+         "type": "boolean"
+        },
+        "vars": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        }
+       },
+       "additionalProperties": false
+      },
+      "description": "Override what env is saved, in priority order (later wins): [{file: .env}, {file: .env.local, optional: true}, {vars: [KEY=VALUE]}]. Default: the run's env_file then its env vars."
+     },
+     "checks": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "method": {
+         "type": "string"
+        },
+        "url": {
+         "type": "string"
+        },
+        "tcp": {
+         "type": "string"
+        },
+        "headers": {
+         "type": "object",
+         "additionalProperties": {
+          "type": "string"
+         }
+        },
+        "body": {
+         "type": "string"
+        },
+        "expect_status": {
+         "type": "integer"
+        },
+        "expect_contains": {
+         "type": "string"
+        },
+        "timeout_ms": {
+         "type": "integer"
+        },
+        "credential": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "name"
+       ],
+       "additionalProperties": false
+      },
+      "description": "Runtime checks to save on this mode (use the check object returned by probe)."
+     }
+    },
+    "required": [
+     "process_id"
+    ],
+    "additionalProperties": false
+   },
+   "name": "save_run_config",
+   "outputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   },
+   "title": "Save run config"
+  },
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Search logs"
+   },
+   "description": "Search logs across the project's processes (history and live buffers) by text or regular expression, with optional stream, level and context lines.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string",
+      "description": "Text to find (all words must match), or a regular expression when regex=true."
+     },
+     "process_ids": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Limit to these processes; empty searches the whole project."
+     },
+     "regex": {
+      "type": "boolean",
+      "description": "Treat query as a regular expression."
+     },
+     "case_sensitive": {
+      "type": "boolean",
+      "description": "Match case exactly."
+     },
+     "stream": {
+      "type": "string",
+      "description": "stdout or stderr; empty searches both."
+     },
+     "level": {
+      "type": "string",
+      "description": "Minimum level: debug, info, warn or error."
+     },
+     "context_lines": {
+      "type": "integer",
+      "description": "Lines of context before and after each match (ring buffer only)."
+     },
+     "max_rows": {
+      "type": "integer",
+      "description": "Maximum matches (default 200, cap 1000)."
+     },
+     "workspace": {
+      "type": "string",
+      "description": "Absolute project path to act on. Omit to use this session's project."
+     }
+    },
+    "required": [
+     "query"
+    ],
+    "additionalProperties": false
+   },
+   "name": "search_logs",
+   "outputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   },
+   "title": "Search logs"
+  },
+  {
+   "annotations": {
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Send stdin"
+   },
+   "description": "Write raw text to a running process's stdin, for example \"y\\n\" or \"q\\n\".",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string",
+      "description": "The process_id returned by start_process."
+     },
+     "data": {
+      "type": "string",
+      "description": "Raw bytes to write to the process stdin."
+     }
+    },
+    "required": [
+     "process_id",
+     "data"
+    ],
+    "additionalProperties": false
+   },
+   "name": "send_stdin",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "written_bytes": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "written_bytes"
+    ],
+    "additionalProperties": false
+   },
+   "title": "Send stdin"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Set restart policy"
+   },
+   "description": "Set auto-restart for a process: never, on-failure or always. A manual stop_process never triggers a restart.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string",
+      "description": "The process_id returned by start_process."
+     },
+     "policy": {
+      "type": "string",
+      "description": "Restart policy: never | on-failure | always. on-failure restarts only on non-zero exit; always restarts regardless. Manual stop_process never triggers a restart."
+     }
+    },
+    "required": [
+     "process_id",
+     "policy"
+    ],
+    "additionalProperties": false
+   },
+   "name": "set_restart_policy",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string"
+     },
+     "restart_policy": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "process_id",
+     "restart_policy"
+    ],
+    "additionalProperties": false
+   },
+   "title": "Set restart policy"
+  },
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Set workspace"
+   },
+   "description": "Bind this session to a project directory (absolute path) when the client has no project folder, for example Claude Desktop. Other tools also accept workspace=... per call.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "Absolute path of the project directory (or a ws_... workspace id)."
+     }
+    },
+    "required": [
+     "path"
+    ],
+    "additionalProperties": false
+   },
+   "name": "set_workspace",
+   "outputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   },
+   "title": "Set workspace"
+  },
+  {
+   "annotations": {
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Signal process"
+   },
+   "description": "Send one signal (SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGUSR1, SIGUSR2 or SIGKILL) to a process's whole process group, for example SIGHUP to reload config.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string",
+      "description": "The process_id returned by start_process."
+     },
+     "signal": {
+      "type": "string",
+      "description": "Signal name (SIG prefix optional): SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGUSR1, SIGUSR2 or SIGKILL. Delivered to the entire process group (mycli -> uv -> python), not just the direct child."
+     }
+    },
+    "required": [
+     "process_id",
+     "signal"
+    ],
+    "additionalProperties": false
+   },
+   "name": "signal_process",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string"
+     },
+     "signal": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "process_id",
+     "signal"
+    ],
+    "additionalProperties": false
+   },
+   "title": "Signal process"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Start process"
+   },
+   "description": "Start a development process (dev server, watcher, worker, or an app-tied build/test/migration) under jack-ketch supervision. Prefer app=<name> from list_apps; otherwise pass command and args. Returns a process_id immediately; with timeout_ms it also waits until the app is ready (readiness line) or the command exits, capped per call for this client (see wait.clamped). Call list_processes first to avoid starting duplicates. Not for one-off shell commands (ls, cat, grep, git, docker, kubectl, package managers).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "app": {
+      "type": "string",
+      "description": "Name of an app from list_apps. Mutually exclusive with command."
+     },
+     "mode": {
+      "type": "string",
+      "description": "Mode of the app (dev, prod, headless, test...) from list_apps; omit for the app's default_mode."
+     },
+     "command": {
+      "type": "string",
+      "description": "Executable to launch (npm, go, python, ./mvnw, ...). Mutually exclusive with app."
+     },
+     "args": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Arguments for command."
+     },
+     "workdir": {
+      "type": "string",
+      "description": "Working directory, absolute or relative to the project root."
+     },
+     "env": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Extra KEY=VALUE environment pairs."
+     },
+     "env_file": {
+      "type": "string",
+      "description": "Dotenv file applied to this start, relative to the project root."
+     },
+     "lifetime": {
+      "type": "string",
+      "description": "persistent (default, outlives this session) or session (stopped about 30 seconds after this session ends)."
+     },
+     "timeout_ms": {
+      "type": "integer",
+      "description": "Omit to return immediately. When set, wait up to this many milliseconds for readiness (servers) or exit (one-shot commands); the wait is capped per call for this client, see wait.clamped."
+     },
+     "workspace": {
+      "type": "string",
+      "description": "Absolute project path to act on. Omit to use this session's project."
+     }
+    },
+    "additionalProperties": false
+   },
+   "name": "start_process",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string"
+     },
+     "instance_id": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     },
+     "app": {
+      "type": "string"
+     },
+     "mode": {
+      "type": "string"
+     },
+     "profile": {
+      "type": "string"
+     },
+     "command": {
+      "type": "string"
+     },
+     "args": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "string"
+      }
+     },
+     "workdir": {
+      "type": "string"
+     },
+     "readiness": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "string"
+      }
+     },
+     "wait": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "mode": {
+        "type": "string"
+       },
+       "ready": {
+        "type": "boolean"
+       },
+       "exited": {
+        "type": "boolean"
+       },
+       "timeout": {
+        "type": "boolean"
+       },
+       "exit_code": {
+        "type": [
+         "null",
+         "integer"
+        ]
+       },
+       "line": {
+        "type": "string"
+       },
+       "waited_ms": {
+        "type": "integer"
+       },
+       "clamped": {
+        "type": "boolean"
+       },
+       "hint": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "mode"
+      ],
+      "additionalProperties": false
+     },
+     "save_suggestion": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "process_id": {
+        "type": "string"
+       },
+       "kind": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "app": {
+        "type": "string"
+       },
+       "mode": {
+        "type": "string"
+       },
+       "new_app": {
+        "type": "boolean"
+       },
+       "mode_exists": {
+        "type": "boolean"
+       },
+       "type": {
+        "type": "string"
+       },
+       "command": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "workdir": {
+        "type": "string"
+       },
+       "env_sources": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "file": {
+           "type": "string"
+          },
+          "optional": {
+           "type": "boolean"
+          },
+          "vars": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "string"
+           }
+          }
+         },
+         "additionalProperties": false
+        }
+       },
+       "ask": {
+        "type": "string"
+       },
+       "next": {
+        "type": "string"
+       },
+       "toml": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "process_id",
+       "kind",
+       "reason",
+       "app",
+       "mode",
+       "new_app",
+       "toml",
+       "ask",
+       "next"
+      ],
+      "additionalProperties": false
+     },
+     "diagnosis": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "process_id": {
+        "type": "string"
+       },
+       "status": {
+        "type": "string"
+       },
+       "exit_code": {
+        "type": [
+         "null",
+         "integer"
+        ]
+       },
+       "failing": {
+        "type": "boolean"
+       },
+       "category": {
+        "type": "string"
+       },
+       "actor": {
+        "type": "string"
+       },
+       "summary": {
+        "type": "string"
+       },
+       "issues": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "category": {
+           "type": "string"
+          },
+          "summary": {
+           "type": "string"
+          },
+          "actor": {
+           "type": "string"
+          },
+          "evidence": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "string"
+           }
+          },
+          "steps": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "string"
+           }
+          },
+          "fixes": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "object",
+            "properties": {
+             "kind": {
+              "type": "string"
+             },
+             "description": {
+              "type": "string"
+             },
+             "command": {
+              "type": "string"
+             },
+             "workdir": {
+              "type": "string"
+             },
+             "needs_approval": {
+              "type": "boolean"
+             }
+            },
+            "required": [
+             "kind",
+             "description",
+             "needs_approval"
+            ],
+            "additionalProperties": false
+           }
+          }
+         },
+         "required": [
+          "category",
+          "summary",
+          "actor"
+         ],
+         "additionalProperties": false
+        }
+       },
+       "missing_env": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "key": {
+           "type": "string"
+          },
+          "hint": {
+           "type": "string"
+          },
+          "example": {
+           "type": "string"
+          },
+          "source": {
+           "type": "string"
+          },
+          "add_to": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "key"
+         ],
+         "additionalProperties": false
+        }
+       },
+       "env_files": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "service": {
+        "type": [
+         "null",
+         "object"
+        ],
+        "properties": {
+         "name": {
+          "type": "string"
+         },
+         "host": {
+          "type": "string"
+         },
+         "port": {
+          "type": "integer"
+         },
+         "image": {
+          "type": "string"
+         },
+         "run_hint": {
+          "type": "string"
+         },
+         "project_app": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "name"
+        ],
+        "additionalProperties": false
+       },
+       "tail": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "guidance": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "process_id",
+       "status",
+       "failing",
+       "category",
+       "actor",
+       "summary",
+       "guidance"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "required": [
+     "process_id",
+     "instance_id",
+     "status",
+     "command",
+     "workdir"
+    ],
+    "additionalProperties": false
+   },
+   "title": "Start process"
+  },
+  {
+   "annotations": {
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Stop process"
+   },
+   "description": "Stop a process: SIGTERM to its whole process group, then SIGKILL after the grace period. Stopping an already stopped process is a no-op.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string",
+      "description": "The process_id returned by start_process."
+     }
+    },
+    "required": [
+     "process_id"
+    ],
+    "additionalProperties": false
+   },
+   "name": "stop_process",
+   "outputSchema": {
+    "type": "object",
+    "additionalProperties": {
+     "type": "string"
+    }
+   },
+   "title": "Stop process"
+  },
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Subscribe to events"
+   },
+   "description": "Open a pull subscription to lifecycle events (process.started, process.exited, process.crashed, process.healthy, process.unhealthy, ...) filtered by process_id and types. Drain with get_events. Limits: 8 subscriptions per session, 256 buffered events each.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string",
+      "description": "Restrict delivery to a single process; empty subscribes to all processes."
+     },
+     "types": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Restrict to these event types (process.started, process.exited, process.crashed, process.healthy, process.unhealthy, ...); empty subscribes to all."
+     },
+     "since": {
+      "type": "string",
+      "description": "Backfill cursor: an event id to receive events after, \"last\" or empty to start fresh from now."
+     },
+     "workspace": {
+      "type": "string",
+      "description": "Absolute project path to act on. Omit to use this session's project."
+     }
+    },
+    "additionalProperties": false
+   },
+   "name": "subscribe_events",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "subscription_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "subscription_id"
+    ],
+    "additionalProperties": false
+   },
+   "title": "Subscribe to events"
+  },
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Unsubscribe events"
+   },
+   "description": "Close an event subscription.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "subscription_id": {
+      "type": "string",
+      "description": "The subscription_id returned by subscribe_events."
+     }
+    },
+    "required": [
+     "subscription_id"
+    ],
+    "additionalProperties": false
+   },
+   "name": "unsubscribe_events",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "subscription_id": {
+      "type": "string"
+     },
+     "unsubscribed": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "subscription_id",
+     "unsubscribed"
+    ],
+    "additionalProperties": false
+   },
+   "title": "Unsubscribe events"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Update .gitignore"
+   },
+   "description": "Add jack-ketch's files (its .jack-ketch/ state dir, env files that saved apps load, project-scope integration files) to the repository .gitignore so git does not track them. Call only after the user agreed to the gitignore suggestion; action=dismiss when they declined so it is not asked again. Without entries it adds everything listed in gitignore.missing (see get_project_info).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "entries": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Paths to add (repo-relative); default: every path listed in gitignore.missing."
+     },
+     "action": {
+      "type": "string",
+      "description": "add (default) or dismiss (the user said no: stop suggesting these)."
+     },
+     "workspace": {
+      "type": "string",
+      "description": "Absolute project path to act on. Omit to use this session's project."
+     }
+    },
+    "additionalProperties": false
+   },
+   "name": "update_gitignore",
+   "outputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   },
+   "title": "Update .gitignore"
+  },
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Validate config"
+   },
+   "description": "Validate project config TOML without applying it; returns line/column errors and warnings.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "workspace": {
+      "type": "string",
+      "description": "Absolute project path to act on. Omit to use this session's project."
+     },
+     "toml": {
+      "type": "string",
+      "description": "Full project config TOML."
+     }
+    },
+    "required": [
+     "toml"
+    ],
+    "additionalProperties": false
+   },
+   "name": "validate_config",
+   "outputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   },
+   "title": "Validate config"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Verify change"
+   },
+   "description": "After editing code, confirm the change works in one call: restarts the process (or, with restart=false, waits for a hot-reloading dev server to rebuild), waits until it is live while watching for fail lines, runs the app's saved checks, and reports only the errors that appeared because of this change (new_errors, grouped with file and line). verdict is pass or fail with a one-line summary; on fail it includes the diagnosis. Use it instead of restart_process + wait_for_log + get_logs + run_checks.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string",
+      "description": "The running process that should pick up your change."
+     },
+     "restart": {
+      "type": "boolean",
+      "description": "Restart the process first (default true). Set false for a dev server that hot-reloads on its own; then set wait_contains or wait_pattern to the line its rebuild prints."
+     },
+     "wait_contains": {
+      "type": "string",
+      "description": "Line that means the change is live (for example \"compiled successfully\"). Default: the app's readiness line after a restart."
+     },
+     "wait_pattern": {
+      "type": "string",
+      "description": "Regular expression alternative to wait_contains."
+     },
+     "fail_pattern": {
+      "type": "string",
+      "description": "Regular expression for a line that means the rebuild or start failed (for example \"(?i)error|failed to compile\"). Stops the wait early."
+     },
+     "timeout_ms": {
+      "type": "integer",
+      "description": "How long to wait for the change to go live (default 60000)."
+     },
+     "settle_ms": {
+      "type": "integer",
+      "description": "After a restart of a process without a readiness line, how long it must stay up to count as started (default 2000)."
+     },
+     "checks": {
+      "type": "boolean",
+      "description": "Run the app's saved checks afterwards (default true)."
+     }
+    },
+    "required": [
+     "process_id"
+    ],
+    "additionalProperties": false
+   },
+   "name": "verify_change",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "verdict": {
+      "type": "string"
+     },
+     "summary": {
+      "type": "string"
+     },
+     "process_id": {
+      "type": "string"
+     },
+     "instance_id": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     },
+     "steps": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "step": {
+         "type": "string"
+        },
+        "ok": {
+         "type": "boolean"
+        },
+        "detail": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "step",
+        "ok"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "wait": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "matched": {
+        "type": "boolean"
+       },
+       "failed": {
+        "type": "boolean"
+       },
+       "cursor": {
+        "type": "string"
+       },
+       "start_cursor": {
+        "type": "string"
+       },
+       "timeout": {
+        "type": "boolean"
+       },
+       "exited": {
+        "type": "boolean"
+       },
+       "entry": {
+        "type": [
+         "null",
+         "object"
+        ],
+        "properties": {
+         "id": {
+          "type": "integer",
+          "minimum": 0
+         },
+         "timestamp": {
+          "type": "string"
+         },
+         "stream": {
+          "type": "string"
+         },
+         "line": {
+          "type": "string"
+         },
+         "count": {
+          "type": "integer"
+         },
+         "last_id": {
+          "type": "integer",
+          "minimum": 0
+         },
+         "folded": {
+          "type": "integer"
+         }
+        },
+        "required": [
+         "timestamp",
+         "stream",
+         "line"
+        ],
+        "additionalProperties": false
+       },
+       "waited_ms": {
+        "type": "integer"
+       },
+       "clamped": {
+        "type": "boolean"
+       },
+       "still_running": {
+        "type": "boolean"
+       },
+       "hint": {
+        "type": "string"
+       },
+       "save_suggestion": {
+        "type": [
+         "null",
+         "object"
+        ],
+        "properties": {
+         "process_id": {
+          "type": "string"
+         },
+         "kind": {
+          "type": "string"
+         },
+         "reason": {
+          "type": "string"
+         },
+         "app": {
+          "type": "string"
+         },
+         "mode": {
+          "type": "string"
+         },
+         "new_app": {
+          "type": "boolean"
+         },
+         "mode_exists": {
+          "type": "boolean"
+         },
+         "type": {
+          "type": "string"
+         },
+         "command": {
+          "type": [
+           "null",
+           "array"
+          ],
+          "items": {
+           "type": "string"
+          }
+         },
+         "workdir": {
+          "type": "string"
+         },
+         "env_sources": {
+          "type": [
+           "null",
+           "array"
+          ],
+          "items": {
+           "type": "object",
+           "properties": {
+            "file": {
+             "type": "string"
+            },
+            "optional": {
+             "type": "boolean"
+            },
+            "vars": {
+             "type": [
+              "null",
+              "array"
+             ],
+             "items": {
+              "type": "string"
+             }
+            }
+           },
+           "additionalProperties": false
+          }
+         },
+         "ask": {
+          "type": "string"
+         },
+         "next": {
+          "type": "string"
+         },
+         "toml": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "process_id",
+         "kind",
+         "reason",
+         "app",
+         "mode",
+         "new_app",
+         "toml",
+         "ask",
+         "next"
+        ],
+        "additionalProperties": false
+       },
+       "diagnosis": {
+        "type": [
+         "null",
+         "object"
+        ],
+        "properties": {
+         "process_id": {
+          "type": "string"
+         },
+         "status": {
+          "type": "string"
+         },
+         "exit_code": {
+          "type": [
+           "null",
+           "integer"
+          ]
+         },
+         "failing": {
+          "type": "boolean"
+         },
+         "category": {
+          "type": "string"
+         },
+         "actor": {
+          "type": "string"
+         },
+         "summary": {
+          "type": "string"
+         },
+         "issues": {
+          "type": [
+           "null",
+           "array"
+          ],
+          "items": {
+           "type": "object",
+           "properties": {
+            "category": {
+             "type": "string"
+            },
+            "summary": {
+             "type": "string"
+            },
+            "actor": {
+             "type": "string"
+            },
+            "evidence": {
+             "type": [
+              "null",
+              "array"
+             ],
+             "items": {
+              "type": "string"
+             }
+            },
+            "steps": {
+             "type": [
+              "null",
+              "array"
+             ],
+             "items": {
+              "type": "string"
+             }
+            },
+            "fixes": {
+             "type": [
+              "null",
+              "array"
+             ],
+             "items": {
+              "type": "object",
+              "properties": {
+               "kind": {
+                "type": "string"
+               },
+               "description": {
+                "type": "string"
+               },
+               "command": {
+                "type": "string"
+               },
+               "workdir": {
+                "type": "string"
+               },
+               "needs_approval": {
+                "type": "boolean"
+               }
+              },
+              "required": [
+               "kind",
+               "description",
+               "needs_approval"
+              ],
+              "additionalProperties": false
+             }
+            }
+           },
+           "required": [
+            "category",
+            "summary",
+            "actor"
+           ],
+           "additionalProperties": false
+          }
+         },
+         "missing_env": {
+          "type": [
+           "null",
+           "array"
+          ],
+          "items": {
+           "type": "object",
+           "properties": {
+            "key": {
+             "type": "string"
+            },
+            "hint": {
+             "type": "string"
+            },
+            "example": {
+             "type": "string"
+            },
+            "source": {
+             "type": "string"
+            },
+            "add_to": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "key"
+           ],
+           "additionalProperties": false
+          }
+         },
+         "env_files": {
+          "type": [
+           "null",
+           "array"
+          ],
+          "items": {
+           "type": "string"
+          }
+         },
+         "service": {
+          "type": [
+           "null",
+           "object"
+          ],
+          "properties": {
+           "name": {
+            "type": "string"
+           },
+           "host": {
+            "type": "string"
+           },
+           "port": {
+            "type": "integer"
+           },
+           "image": {
+            "type": "string"
+           },
+           "run_hint": {
+            "type": "string"
+           },
+           "project_app": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "name"
+          ],
+          "additionalProperties": false
+         },
+         "tail": {
+          "type": [
+           "null",
+           "array"
+          ],
+          "items": {
+           "type": "string"
+          }
+         },
+         "guidance": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "process_id",
+         "status",
+         "failing",
+         "category",
+         "actor",
+         "summary",
+         "guidance"
+        ],
+        "additionalProperties": false
+       }
+      },
+      "required": [
+       "matched"
+      ],
+      "additionalProperties": false
+     },
+     "checks": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "process_id": {
+        "type": "string"
+       },
+       "app": {
+        "type": "string"
+       },
+       "mode": {
+        "type": "string"
+       },
+       "passed": {
+        "type": "integer"
+       },
+       "failed": {
+        "type": "integer"
+       },
+       "results": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "name": {
+           "type": "string"
+          },
+          "process_id": {
+           "type": "string"
+          },
+          "method": {
+           "type": "string"
+          },
+          "url": {
+           "type": "string"
+          },
+          "tcp": {
+           "type": "string"
+          },
+          "ok": {
+           "type": "boolean"
+          },
+          "status": {
+           "type": "integer"
+          },
+          "status_text": {
+           "type": "string"
+          },
+          "duration_ms": {
+           "type": "integer"
+          },
+          "headers": {
+           "type": "object",
+           "additionalProperties": {
+            "type": "string"
+           }
+          },
+          "body": {
+           "type": "string"
+          },
+          "body_bytes": {
+           "type": "integer"
+          },
+          "body_truncated": {
+           "type": "boolean"
+          },
+          "error": {
+           "type": "string"
+          },
+          "failures": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "string"
+           }
+          },
+          "logs": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "integer",
+              "minimum": 0
+             },
+             "timestamp": {
+              "type": "string"
+             },
+             "stream": {
+              "type": "string"
+             },
+             "line": {
+              "type": "string"
+             },
+             "count": {
+              "type": "integer"
+             },
+             "last_id": {
+              "type": "integer",
+              "minimum": 0
+             },
+             "folded": {
+              "type": "integer"
+             }
+            },
+            "required": [
+             "timestamp",
+             "stream",
+             "line"
+            ],
+            "additionalProperties": false
+           }
+          },
+          "logs_truncated": {
+           "type": "boolean"
+          },
+          "error_logs": {
+           "type": "integer"
+          },
+          "listening_ports": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "integer"
+           }
+          },
+          "process_status": {
+           "type": "string"
+          },
+          "check": {
+           "type": [
+            "null",
+            "object"
+           ],
+           "properties": {
+            "name": {
+             "type": "string"
+            },
+            "method": {
+             "type": "string"
+            },
+            "url": {
+             "type": "string"
+            },
+            "tcp": {
+             "type": "string"
+            },
+            "headers": {
+             "type": "object",
+             "additionalProperties": {
+              "type": "string"
+             }
+            },
+            "body": {
+             "type": "string"
+            },
+            "expect_status": {
+             "type": "integer"
+            },
+            "expect_contains": {
+             "type": "string"
+            },
+            "timeout_ms": {
+             "type": "integer"
+            },
+            "credential": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "name"
+           ],
+           "additionalProperties": false
+          },
+          "credential": {
+           "type": "string"
+          },
+          "credential_status": {
+           "type": "string"
+          },
+          "credential_refreshed": {
+           "type": "boolean"
+          },
+          "credential_hint": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "process_id",
+          "ok",
+          "duration_ms",
+          "logs"
+         ],
+         "additionalProperties": false
+        }
+       }
+      },
+      "required": [
+       "process_id",
+       "passed",
+       "failed",
+       "results"
+      ],
+      "additionalProperties": false
+     },
+     "new_errors": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "fingerprint": {
+         "type": "string"
+        },
+        "kind": {
+         "type": "string"
+        },
+        "message": {
+         "type": "string"
+        },
+        "count": {
+         "type": "integer"
+        },
+        "first_seen": {
+         "type": "string"
+        },
+        "last_seen": {
+         "type": "string"
+        },
+        "first_id": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "stream": {
+         "type": "string"
+        },
+        "locations": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "object",
+          "properties": {
+           "file": {
+            "type": "string"
+           },
+           "line": {
+            "type": "integer"
+           },
+           "column": {
+            "type": "integer"
+           },
+           "in_project": {
+            "type": "boolean"
+           }
+          },
+          "required": [
+           "file",
+           "in_project"
+          ],
+          "additionalProperties": false
+         }
+        },
+        "sample": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "string"
+         }
+        },
+        "new": {
+         "type": "boolean"
+        }
+       },
+       "required": [
+        "fingerprint",
+        "kind",
+        "message",
+        "count",
+        "first_id"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "still_failing_errors": {
+      "type": "integer"
+     },
+     "diagnosis": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "process_id": {
+        "type": "string"
+       },
+       "status": {
+        "type": "string"
+       },
+       "exit_code": {
+        "type": [
+         "null",
+         "integer"
+        ]
+       },
+       "failing": {
+        "type": "boolean"
+       },
+       "category": {
+        "type": "string"
+       },
+       "actor": {
+        "type": "string"
+       },
+       "summary": {
+        "type": "string"
+       },
+       "issues": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "category": {
+           "type": "string"
+          },
+          "summary": {
+           "type": "string"
+          },
+          "actor": {
+           "type": "string"
+          },
+          "evidence": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "string"
+           }
+          },
+          "steps": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "string"
+           }
+          },
+          "fixes": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "object",
+            "properties": {
+             "kind": {
+              "type": "string"
+             },
+             "description": {
+              "type": "string"
+             },
+             "command": {
+              "type": "string"
+             },
+             "workdir": {
+              "type": "string"
+             },
+             "needs_approval": {
+              "type": "boolean"
+             }
+            },
+            "required": [
+             "kind",
+             "description",
+             "needs_approval"
+            ],
+            "additionalProperties": false
+           }
+          }
+         },
+         "required": [
+          "category",
+          "summary",
+          "actor"
+         ],
+         "additionalProperties": false
+        }
+       },
+       "missing_env": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "key": {
+           "type": "string"
+          },
+          "hint": {
+           "type": "string"
+          },
+          "example": {
+           "type": "string"
+          },
+          "source": {
+           "type": "string"
+          },
+          "add_to": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "key"
+         ],
+         "additionalProperties": false
+        }
+       },
+       "env_files": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "service": {
+        "type": [
+         "null",
+         "object"
+        ],
+        "properties": {
+         "name": {
+          "type": "string"
+         },
+         "host": {
+          "type": "string"
+         },
+         "port": {
+          "type": "integer"
+         },
+         "image": {
+          "type": "string"
+         },
+         "run_hint": {
+          "type": "string"
+         },
+         "project_app": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "name"
+        ],
+        "additionalProperties": false
+       },
+       "tail": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "guidance": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "process_id",
+       "status",
+       "failing",
+       "category",
+       "actor",
+       "summary",
+       "guidance"
+      ],
+      "additionalProperties": false
+     },
+     "cursor": {
+      "type": "string"
+     },
+     "baseline": {
+      "type": "string"
+     },
+     "hint": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "verdict",
+     "summary",
+     "process_id",
+     "steps",
+     "new_errors",
+     "baseline"
+    ],
+    "additionalProperties": false
+   },
+   "title": "Verify change"
+  },
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Wait for exit"
+   },
+   "description": "Block until a process exits and return its exit code. For test runs (go test, pytest, jest, vitest, cargo, dotnet, rspec, mocha, phpunit) the result also carries tests: passed, failed, skipped, total and the failing test names; call get_errors for their file and line. Each call is capped for this client; call again when clamped=true.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string",
+      "description": "The process_id returned by start_process."
+     },
+     "timeout_ms": {
+      "type": "integer",
+      "description": "Timeout in milliseconds (default 30000, max 600000)."
+     }
+    },
+    "required": [
+     "process_id"
+    ],
+    "additionalProperties": false
+   },
+   "name": "wait_for_exit",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "exited": {
+      "type": "boolean"
+     },
+     "tests": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "framework": {
+        "type": "string"
+       },
+       "passed": {
+        "type": "integer"
+       },
+       "failed": {
+        "type": "integer"
+       },
+       "skipped": {
+        "type": "integer"
+       },
+       "total": {
+        "type": "integer"
+       },
+       "failures": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       }
+      },
+      "required": [
+       "framework",
+       "passed",
+       "failed",
+       "total"
+      ],
+      "additionalProperties": false
+     },
+     "timeout": {
+      "type": "boolean"
+     },
+     "exit_code": {
+      "type": [
+       "null",
+       "integer"
+      ]
+     },
+     "waited_ms": {
+      "type": "integer"
+     },
+     "clamped": {
+      "type": "boolean"
+     },
+     "still_running": {
+      "type": "boolean"
+     },
+     "hint": {
+      "type": "string"
+     },
+     "save_suggestion": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "process_id": {
+        "type": "string"
+       },
+       "kind": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "app": {
+        "type": "string"
+       },
+       "mode": {
+        "type": "string"
+       },
+       "new_app": {
+        "type": "boolean"
+       },
+       "mode_exists": {
+        "type": "boolean"
+       },
+       "type": {
+        "type": "string"
+       },
+       "command": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "workdir": {
+        "type": "string"
+       },
+       "env_sources": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "file": {
+           "type": "string"
+          },
+          "optional": {
+           "type": "boolean"
+          },
+          "vars": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "string"
+           }
+          }
+         },
+         "additionalProperties": false
+        }
+       },
+       "ask": {
+        "type": "string"
+       },
+       "next": {
+        "type": "string"
+       },
+       "toml": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "process_id",
+       "kind",
+       "reason",
+       "app",
+       "mode",
+       "new_app",
+       "toml",
+       "ask",
+       "next"
+      ],
+      "additionalProperties": false
+     },
+     "diagnosis": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "process_id": {
+        "type": "string"
+       },
+       "status": {
+        "type": "string"
+       },
+       "exit_code": {
+        "type": [
+         "null",
+         "integer"
+        ]
+       },
+       "failing": {
+        "type": "boolean"
+       },
+       "category": {
+        "type": "string"
+       },
+       "actor": {
+        "type": "string"
+       },
+       "summary": {
+        "type": "string"
+       },
+       "issues": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "category": {
+           "type": "string"
+          },
+          "summary": {
+           "type": "string"
+          },
+          "actor": {
+           "type": "string"
+          },
+          "evidence": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "string"
+           }
+          },
+          "steps": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "string"
+           }
+          },
+          "fixes": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "object",
+            "properties": {
+             "kind": {
+              "type": "string"
+             },
+             "description": {
+              "type": "string"
+             },
+             "command": {
+              "type": "string"
+             },
+             "workdir": {
+              "type": "string"
+             },
+             "needs_approval": {
+              "type": "boolean"
+             }
+            },
+            "required": [
+             "kind",
+             "description",
+             "needs_approval"
+            ],
+            "additionalProperties": false
+           }
+          }
+         },
+         "required": [
+          "category",
+          "summary",
+          "actor"
+         ],
+         "additionalProperties": false
+        }
+       },
+       "missing_env": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "key": {
+           "type": "string"
+          },
+          "hint": {
+           "type": "string"
+          },
+          "example": {
+           "type": "string"
+          },
+          "source": {
+           "type": "string"
+          },
+          "add_to": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "key"
+         ],
+         "additionalProperties": false
+        }
+       },
+       "env_files": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "service": {
+        "type": [
+         "null",
+         "object"
+        ],
+        "properties": {
+         "name": {
+          "type": "string"
+         },
+         "host": {
+          "type": "string"
+         },
+         "port": {
+          "type": "integer"
+         },
+         "image": {
+          "type": "string"
+         },
+         "run_hint": {
+          "type": "string"
+         },
+         "project_app": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "name"
+        ],
+        "additionalProperties": false
+       },
+       "tail": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "guidance": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "process_id",
+       "status",
+       "failing",
+       "category",
+       "actor",
+       "summary",
+       "guidance"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "required": [
+     "exited"
+    ],
+    "additionalProperties": false
+   },
+   "title": "Wait for exit"
+  },
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Wait for log line"
+   },
+   "description": "Block until a log line matches (contains, pattern, or the app's readiness line with ready=true), a fail_contains/fail_pattern line appears (failed=true), the process exits, or the timeout elapses. By default it matches lines of the current run, including ones already printed; after a code change that a hot-reloading server rebuilds without restarting, pass since=\"now\" so an old line cannot match. Results carry cursor: pass it as since to call again after clamped=true without missing lines, or to get_logs/get_errors to read what was printed after the match. Each call is capped for this client.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "process_id": {
+      "type": "string",
+      "description": "The process_id returned by start_process."
+     },
+     "contains": {
+      "type": "string",
+      "description": "Wait for a line containing this substring. One of contains/pattern/ready is required."
+     },
+     "pattern": {
+      "type": "string",
+      "description": "Wait for a line matching this regular expression."
+     },
+     "ready": {
+      "type": "boolean",
+      "description": "Wait for the app's readiness line, using the detected profile's readiness patterns."
+     },
+     "timeout_ms": {
+      "type": "integer",
+      "description": "Timeout in milliseconds (default 30000, max 600000)."
+     },
+     "since": {
+      "type": "string",
+      "description": "Where to start matching: \"instance\" (default, the current run including lines already printed), \"now\" (only lines printed after this call; use it after editing code a hot-reloading dev server rebuilds), or a cursor from an earlier result (use it when calling again after clamped=true)."
+     },
+     "fail_contains": {
+      "type": "string",
+      "description": "Stop early with failed=true when a line contains this substring (for example \"error\" while waiting for \"compiled\")."
+     },
+     "fail_pattern": {
+      "type": "string",
+      "description": "Stop early with failed=true when a line matches this regular expression (for example \"(?i)error|failed to compile\")."
+     }
+    },
+    "required": [
+     "process_id"
+    ],
+    "additionalProperties": false
+   },
+   "name": "wait_for_log",
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "matched": {
+      "type": "boolean"
+     },
+     "failed": {
+      "type": "boolean"
+     },
+     "cursor": {
+      "type": "string"
+     },
+     "start_cursor": {
+      "type": "string"
+     },
+     "timeout": {
+      "type": "boolean"
+     },
+     "exited": {
+      "type": "boolean"
+     },
+     "entry": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "id": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "timestamp": {
+        "type": "string"
+       },
+       "stream": {
+        "type": "string"
+       },
+       "line": {
+        "type": "string"
+       },
+       "count": {
+        "type": "integer"
+       },
+       "last_id": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "folded": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "timestamp",
+       "stream",
+       "line"
+      ],
+      "additionalProperties": false
+     },
+     "waited_ms": {
+      "type": "integer"
+     },
+     "clamped": {
+      "type": "boolean"
+     },
+     "still_running": {
+      "type": "boolean"
+     },
+     "hint": {
+      "type": "string"
+     },
+     "save_suggestion": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "process_id": {
+        "type": "string"
+       },
+       "kind": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "app": {
+        "type": "string"
+       },
+       "mode": {
+        "type": "string"
+       },
+       "new_app": {
+        "type": "boolean"
+       },
+       "mode_exists": {
+        "type": "boolean"
+       },
+       "type": {
+        "type": "string"
+       },
+       "command": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "workdir": {
+        "type": "string"
+       },
+       "env_sources": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "file": {
+           "type": "string"
+          },
+          "optional": {
+           "type": "boolean"
+          },
+          "vars": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "string"
+           }
+          }
+         },
+         "additionalProperties": false
+        }
+       },
+       "ask": {
+        "type": "string"
+       },
+       "next": {
+        "type": "string"
+       },
+       "toml": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "process_id",
+       "kind",
+       "reason",
+       "app",
+       "mode",
+       "new_app",
+       "toml",
+       "ask",
+       "next"
+      ],
+      "additionalProperties": false
+     },
+     "diagnosis": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "process_id": {
+        "type": "string"
+       },
+       "status": {
+        "type": "string"
+       },
+       "exit_code": {
+        "type": [
+         "null",
+         "integer"
+        ]
+       },
+       "failing": {
+        "type": "boolean"
+       },
+       "category": {
+        "type": "string"
+       },
+       "actor": {
+        "type": "string"
+       },
+       "summary": {
+        "type": "string"
+       },
+       "issues": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "category": {
+           "type": "string"
+          },
+          "summary": {
+           "type": "string"
+          },
+          "actor": {
+           "type": "string"
+          },
+          "evidence": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "string"
+           }
+          },
+          "steps": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "string"
+           }
+          },
+          "fixes": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "object",
+            "properties": {
+             "kind": {
+              "type": "string"
+             },
+             "description": {
+              "type": "string"
+             },
+             "command": {
+              "type": "string"
+             },
+             "workdir": {
+              "type": "string"
+             },
+             "needs_approval": {
+              "type": "boolean"
+             }
+            },
+            "required": [
+             "kind",
+             "description",
+             "needs_approval"
+            ],
+            "additionalProperties": false
+           }
+          }
+         },
+         "required": [
+          "category",
+          "summary",
+          "actor"
+         ],
+         "additionalProperties": false
+        }
+       },
+       "missing_env": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "key": {
+           "type": "string"
+          },
+          "hint": {
+           "type": "string"
+          },
+          "example": {
+           "type": "string"
+          },
+          "source": {
+           "type": "string"
+          },
+          "add_to": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "key"
+         ],
+         "additionalProperties": false
+        }
+       },
+       "env_files": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "service": {
+        "type": [
+         "null",
+         "object"
+        ],
+        "properties": {
+         "name": {
+          "type": "string"
+         },
+         "host": {
+          "type": "string"
+         },
+         "port": {
+          "type": "integer"
+         },
+         "image": {
+          "type": "string"
+         },
+         "run_hint": {
+          "type": "string"
+         },
+         "project_app": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "name"
+        ],
+        "additionalProperties": false
+       },
+       "tail": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "guidance": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "process_id",
+       "status",
+       "failing",
+       "category",
+       "actor",
+       "summary",
+       "guidance"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "required": [
+     "matched"
+    ],
+    "additionalProperties": false
+   },
+   "title": "Wait for log line"
+  }
+ ],
+ "core": [
+  "diagnose_process",
+  "get_errors",
+  "get_logs",
+  "get_project_info",
+  "list_apps",
+  "list_credentials",
+  "list_processes",
+  "probe",
+  "process_status",
+  "restart_process",
+  "save_run_config",
+  "search_logs",
+  "send_stdin",
+  "set_workspace",
+  "signal_process",
+  "start_process",
+  "stop_process",
+  "verify_change",
+  "wait_for_exit",
+  "wait_for_log"
+ ],
+ "prompts": [
+  {
+   "arguments": [
+    {
+     "name": "process_id",
+     "title": "Process",
+     "description": "process_id from list_processes; empty means the most recently failed process"
+    }
+   ],
+   "description": "Collect status, errors and recent logs for a process and explain the failure.",
+   "name": "diagnose",
+   "title": "Diagnose a failing process"
+  },
+  {
+   "arguments": [
+    {
+     "name": "app",
+     "title": "App",
+     "description": "App name from list_apps; empty means pick the main dev server"
+    }
+   ],
+   "description": "Start a configured app (or the main dev server) and confirm it is ready.",
+   "name": "start_app",
+   "title": "Start an app with jack-ketch"
+  },
+  {
+   "description": "Summarize every process jack-ketch supervises for this project.",
+   "name": "status",
+   "title": "Project process status"
+  },
+  {
+   "arguments": [
+    {
+     "name": "change",
+     "title": "Change",
+     "description": "What was changed, e.g. \"POST /api/orders validates quantity\""
+    },
+    {
+     "name": "app",
+     "title": "App",
+     "description": "App to run; empty means pick from list_apps"
+    }
+   ],
+   "description": "Run the app and exercise a just-implemented fix or feature live, showing responses and the logs they produced.",
+   "name": "verify",
+   "title": "Verify a change at runtime"
+  }
+ ],
+ "resources": [
+  {
+   "description": "Processes jack-ketch supervises for this session's project.",
+   "mimeType": "application/json",
+   "name": "processes",
+   "title": "Managed processes",
+   "uri": "jack-ketch://processes"
+  },
+  {
+   "description": "The project's jack-ketch config TOML (edit with validate_config, plan_config and apply_config).",
+   "mimeType": "application/toml",
+   "name": "project-config",
+   "title": "Project config",
+   "uri": "jack-ketch://project/config"
+  }
+ ],
+ "templates": [
+  {
+   "description": "Status of one managed process.",
+   "mimeType": "application/json",
+   "name": "process-status",
+   "title": "Process status",
+   "uriTemplate": "jack-ketch://processes/{process_id}"
+  },
+  {
+   "description": "The last 200 log lines of one managed process.",
+   "mimeType": "text/plain",
+   "name": "process-logs",
+   "title": "Process logs",
+   "uriTemplate": "jack-ketch://processes/{process_id}/logs"
+  }
+ ]
+}

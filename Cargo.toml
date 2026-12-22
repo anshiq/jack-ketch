@@ -1,0 +1,100 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+default-members = ["crates/proto", "crates/paths", "crates/client", "crates/term", "crates/logs", "crates/logstore", "crates/store", "crates/secrets", "crates/project", "crates/config", "crates/events", "crates/supervisor", "crates/diagnose", "crates/credentials", "crates/runtime", "crates/engine", "crates/server", "crates/daemon", "crates/link", "crates/mcp", "crates/cli", "crates/integrate", "crates/ui", "crates/desktop"]
+
+[workspace.package]
+version = "0.4.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+jk-proto = { path = "crates/proto" }
+jk-paths = { path = "crates/paths" }
+jk-ipc = { path = "crates/ipc" }
+jk-client = { path = "crates/client" }
+jk-ui = { path = "crates/ui" }
+jk-term = { path = "crates/term" }
+jk-logs = { path = "crates/logs" }
+jk-events = { path = "crates/events" }
+jk-store = { path = "crates/store" }
+jk-config = { path = "crates/config" }
+jk-supervisor = { path = "crates/supervisor" }
+jk-logstore = { path = "crates/logstore" }
+jk-diagnose = { path = "crates/diagnose" }
+jk-credentials = { path = "crates/credentials" }
+jk-runtime = { path = "crates/runtime" }
+jk-project = { path = "crates/project" }
+jk-engine = { path = "crates/engine" }
+jk-server = { path = "crates/server" }
+jk-link = { path = "crates/link" }
+jk-mcp = { path = "crates/mcp" }
+jk-integrate = { path = "crates/integrate" }
+jk-secrets = { path = "crates/secrets" }
+
+gpui = { version = "0.3.0", default-features = false }
+gpui_platform = { version = "0.3.0", default-features = false }
+gpui-component = "1.0.0"
+web-time = "1.1.0"
+gpui-kit-assets = { version = "1.0.0", features = ["bundled"] }
+
+bytes = "1.12.2"
+futures = "0.3.34"
+http = "1.6.0"
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", features = ["client", "http1"] }
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+rustix = { version = "1.1.6", features = ["process", "fs"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+vt100 = "0.18.1"
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "net"] }
+jiff = { version = "1.1.1", features = ["serde"] }
+portable-pty = "0.9.0"
+win32job = "2.1.0"
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
+listeners = "0.6.1"
+regex = "1.13.2"
+tracing = "0.1.45"
+rmcp = { version = "3.16.0", default-features = false }
+clap = { version = "4.6.10", features = ["derive"] }
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+getrandom = "0.4.4"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+aes-gcm = "0.11.1"
+aho-corasick = "1.1.5"
+notify = "9.0.0"
+percent-encoding = "2.3.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+base64 = "0.23.1"
+hex = "0.4.3"
+toml = { version = "1.2.3", features = ["preserve_order"] }
+toml_edit = "0.25.22"
+serde-saphyr = "3.1.0"
+sha1 = "0.11.0"
+sha2 = "0.11.3"
+url = "2.5.9"
+ureq = { version = "3.6.0", default-features = false, features = ["rustls", "gzip"] }
+
+js-sys = "0.3.107"
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4.80"
+wasm-streams = "0.7.1"
+web-sys = "0.3.107"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "deny"
+todo = "deny"
+unwrap_used = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

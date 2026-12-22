@@ -1,0 +1,4 @@
+[toolchain]
+channel = "stable"
+targets = ["wasm32-unknown-unknown", "x86_64-pc-windows-gnu"]
+components = ["rustfmt", "clippy"]

@@ -1,0 +1,16 @@
+[build]
+target = "index.html"
+dist = "../../target/web-dist"
+filehash = false
+inject_scripts = false
+
+[serve]
+addresses = ["127.0.0.1"]
+port = 7351
+open = false
+
+[[proxy]]
+backend = "http://127.0.0.1:7350/api/"
+
+[tools]
+wasm_opt = "version_134.a"
