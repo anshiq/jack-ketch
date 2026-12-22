@@ -1,0 +1,21 @@
+[package]
+name = "jk-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "jack-ketch-desktop"
+path = "src/main.rs"
+
+[dependencies]
+jk-client.workspace = true
+jk-paths.workspace = true
+jk-ui.workspace = true
+gpui.workspace = true
+gpui-kit-assets.workspace = true
+gpui_platform = { workspace = true, features = ["font-kit", "wayland", "x11"] }
+
+[lints]
+workspace = true

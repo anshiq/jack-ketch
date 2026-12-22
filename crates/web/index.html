@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, user-scalable=0" />
+    <meta name="color-scheme" content="dark" />
+    <title>jack-ketch</title>
+    <link data-trunk rel="rust" data-bin="jk-web" data-bindgen-target="web" data-wasm-opt="z" data-wasm-opt-params="--enable-bulk-memory --enable-multivalue --enable-mutable-globals --enable-nontrapping-float-to-int --enable-reference-types --enable-sign-ext" />
+    <link data-trunk rel="copy-file" href="bootstrap.js" />
+    <link data-trunk rel="copy-dir" href="assets" />
+    <script type="module" src="/bootstrap.js"></script>
+    <style>
+      html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #0b0d10; }
+      canvas { display: block; width: 100%; height: 100%; outline: none; }
+    </style>
+  </head>
+  <body></body>
+</html>

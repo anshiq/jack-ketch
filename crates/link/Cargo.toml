@@ -1,0 +1,21 @@
+[package]
+name = "jk-link"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+jk-ipc.workspace = true
+jk-paths.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "time", "rt", "sync", "process", "fs"] }
+
+[lints]
+workspace = true

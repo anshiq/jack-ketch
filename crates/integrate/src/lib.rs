@@ -1,0 +1,21 @@
+mod command;
+mod diff;
+mod entry;
+mod harness;
+mod install;
+mod instructions;
+mod jsonc;
+mod paths;
+mod report;
+mod toml;
+
+pub use command::{found as command_found, resolve as resolve_server_command};
+pub use diff::unified as unified_diff;
+pub use entry::{Node, ServerSpec, entry};
+pub use harness::{Dialect, Format, Harness, SERVER_NAME, Scope, canonical_id, harnesses, lookup};
+pub use install::{Change, Options, apply, plan};
+pub use instructions::{BODY as INSTRUCTIONS, block as instruction_block};
+pub use jsonc::{Doc as JsoncDoc, standardize};
+pub use paths::PathEnv;
+pub use report::{Detection, EntryStatus, HarnessReport, Snippet, VerifyCheck, detect, inspect, report, report_all, snippet, verify};
+pub use toml::{codex_block, remove as toml_remove, upsert as toml_upsert};

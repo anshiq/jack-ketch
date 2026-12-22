@@ -1,0 +1,23 @@
+mod alerts;
+mod config_sync;
+mod doc;
+mod engine;
+mod gitignore;
+mod nesting;
+mod ports;
+mod saverun;
+mod sessions;
+mod settings;
+mod update;
+mod watch;
+mod workspace;
+
+pub use config_sync::{LAYER_PROJECT, LAYER_WORKSPACE, SyncPlan, convert_stored_configs, ensure_config, hash_app, plan_sync};
+pub use engine::{ApplyConfig, Engine, EngineError, EngineOptions, Result, StoreSettings, SubscriptionBinding};
+pub use ports::MANAGED_PORT;
+pub use saverun::{RunOrigin, command_base, derive_mode, normalize_workdir, saveable};
+pub use sessions::{SESSION_LEASE_GRACE, Session, SessionKind, Sessions};
+pub use settings::parse_retention;
+pub use update::update_notice;
+pub use watch::glob_match;
+pub use workspace::WorkspaceRuntime;

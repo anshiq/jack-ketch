@@ -1,0 +1,21 @@
+[package]
+name = "jk-ipc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokio = { workspace = true, features = ["net", "time", "fs", "rt", "macros"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["process", "fs", "net"] }
+
+[target.'cfg(windows)'.dependencies]
+sysinfo.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["net", "time", "fs", "rt", "macros", "io-util", "rt-multi-thread"] }
+
+[lints]
+workspace = true

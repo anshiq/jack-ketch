@@ -1,0 +1,12 @@
+[package]
+name = "jk-term"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+vt100.workspace = true
+
+[lints]
+workspace = true
