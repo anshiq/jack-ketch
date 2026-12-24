@@ -52,6 +52,14 @@ mkdir -p ~/.local/share/jack-ketch && cp -r ../../target/web-dist ~/.local/share
 The daemon also finds the bundle in `web/` beside its binary, or wherever
 `JACKKETCHD_WEBUI` or `jackketchd --webui <dir>` points.
 
+### Releases
+
+Pushing a `vX.Y.Z` tag that matches the workspace version runs the CI checks,
+then publishes a GitHub release with a Linux archive (`bin/` and
+`share/jack-ketch/web`, extract into `~/.local`) and a Windows zip (binaries
+with `web/` beside them), each with a SHA256 checksum. Tags with a suffix such
+as `v0.4.0-rc.1` are published as pre-releases.
+
 ## Quick start
 
 ```sh

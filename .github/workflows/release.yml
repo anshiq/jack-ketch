@@ -1,0 +1,182 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: check
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          base="${tag#v}"
+          base="${base%%-*}"
+          crate=$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p}' Cargo.toml)
+          if [ "$base" != "$crate" ]; then
+            echo "tag $tag does not match workspace version $crate" >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ "$tag" != "v$base" ]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  checks:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  web:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: web
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: trunk
+      - name: build
+        working-directory: crates/web
+        run: nix develop ../.. -c trunk build --release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web
+          path: target/web-dist
+          if-no-files-found: error
+
+  linux:
+    needs: [version, checks, web]
+    runs-on: ubuntu-22.04
+    env:
+      PKG: jack-ketch-${{ needs.version.outputs.tag }}-x86_64-linux
+    steps:
+      - uses: actions/checkout@v7
+      - name: system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config cmake clang \
+            libfontconfig1-dev libfreetype-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libvulkan-dev libgl-dev libegl-dev \
+            libx11-dev libx11-xcb-dev libxcb1-dev libxcursor-dev libxi-dev libxrandr-dev \
+            libasound2-dev libssl-dev zlib1g-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux
+      - name: build
+        run: cargo build --locked --release -p jk-cli -p jk-daemon -p jk-desktop
+      - uses: actions/download-artifact@v8
+        with:
+          name: web
+          path: web-dist
+      - name: package
+        run: |
+          set -euo pipefail
+          mkdir -p "dist/$PKG/bin" "dist/$PKG/share/jack-ketch"
+          cp target/release/jack-ketch target/release/jackketchd target/release/jack-ketch-desktop "dist/$PKG/bin/"
+          cp -r web-dist "dist/$PKG/share/jack-ketch/web"
+          cp README.md LICENSE "dist/$PKG/"
+          "dist/$PKG/bin/jack-ketch" --help > /dev/null
+          tar -C dist -czf "dist/$PKG.tar.gz" "$PKG"
+          (cd dist && sha256sum "$PKG.tar.gz" > "$PKG.tar.gz.sha256")
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+          if-no-files-found: error
+
+  windows:
+    needs: [version, checks, web]
+    runs-on: ubuntu-latest
+    env:
+      PKG: jack-ketch-${{ needs.version.outputs.tag }}-x86_64-windows
+      TARGET: x86_64-pc-windows-gnu
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows
+      - name: build
+        run: nix develop -c cargo build --locked --release --target "$TARGET" -p jk-cli -p jk-daemon -p jk-desktop
+      - uses: actions/download-artifact@v8
+        with:
+          name: web
+          path: web-dist
+      - name: package
+        shell: nix develop -c bash -euo pipefail {0}
+        run: |
+          out="dist/$PKG"
+          mkdir -p "$out"
+          for bin in jack-ketch jackketchd jack-ketch-desktop; do
+            cp "target/$TARGET/release/$bin.exe" "$out/"
+          done
+          cp -r web-dist "$out/web"
+          cp README.md LICENSE "$out/"
+          needed=$(for exe in "$out"/*.exe; do x86_64-w64-mingw32-objdump -p "$exe" | awk '/DLL Name:/ {print $3}'; done | sort -u)
+          echo "imported DLLs:"
+          echo "$needed"
+          for dll in $(echo "$needed" | grep -iE '^lib(winpthread|gcc_s|stdc\+\+).*\.dll$' || true); do
+            src=$(find /nix/store -maxdepth 4 -name "$dll" -print -quit)
+            [ -n "$src" ] || { echo "missing $dll" >&2; exit 1; }
+            cp "$src" "$out/"
+            echo "bundled $src"
+          done
+          (cd dist && zip -qr "$PKG.zip" "$PKG" && sha256sum "$PKG.zip" > "$PKG.zip.sha256")
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+
+  publish:
+    needs: [version, linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux
+          path: assets
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows
+          path: assets
+      - name: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          flags=(--title "$TAG" --generate-notes --verify-tag)
+          if [ "$PRERELEASE" = "true" ]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$TAG" "${flags[@]}" assets/*
