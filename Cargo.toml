@@ -98,3 +98,9 @@ unwrap_used = "warn"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+[profile.local]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true

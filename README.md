@@ -31,10 +31,14 @@ Everything builds inside the Nix dev shell, which pins the toolchain, the
 GPUI system libraries and the MinGW cross-compiler:
 
 ```sh
-nix develop -c cargo install --locked --root ~/.local --path crates/cli
-nix develop -c cargo install --locked --root ~/.local --path crates/daemon
-nix develop -c cargo install --locked --root ~/.local --path crates/desktop
+nix develop -c cargo install --locked --profile local --root ~/.local --path crates/cli
+nix develop -c cargo install --locked --profile local --root ~/.local --path crates/daemon
+nix develop -c cargo install --locked --profile local --root ~/.local --path crates/desktop
 ```
+
+The `local` profile skips LTO and splits codegen across all cores, so local
+installs and rebuilds are much faster; use `--release` for distributable
+binaries.
 
 The web UI is built with [Trunk](https://trunk-rs.github.io/trunk/)
 (`cargo install trunk --locked`) and installed where the daemon looks for it,
